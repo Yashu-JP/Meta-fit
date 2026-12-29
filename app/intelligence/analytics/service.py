@@ -282,10 +282,11 @@ def daily_report(db: Session, user: User) -> dict:
     act = activity_analytics(db, user, 7)
     wk_rows = workout_analytics(db, user, 28)
     t = data["today"]
+    targets = data["targets"]
     lines = [
-        f"Energy: {round(t['nutrition']['calories'])} kcal logged vs {t['targets']['calorie_target']:.0f} kcal target; {t['calories_burned']} kcal estimated active burn.",
-        f"Protein: {t['nutrition']['protein_g']:.0f} g of {t['targets']['protein_target_g']:.0f} g; hydration {t['nutrition']['water_ml']} ml of {t['targets']['water_goal_ml']} ml.",
-        f"Movement: {t['activity']['steps']:,} of {t['targets']['step_goal']:,} steps ({t['activity']['distance_km']:.2f} km, {t['activity']['active_minutes']} active minutes).",
+        f"Energy: {round(t['nutrition']['calories'])} kcal logged vs {targets['calorie_target']:.0f} kcal target; {t['calories_burned']} kcal estimated active burn.",
+        f"Protein: {t['nutrition']['protein_g']:.0f} g of {targets['protein_target_g']:.0f} g; hydration {t['nutrition']['water_ml']} ml of {targets['water_goal_ml']} ml.",
+        f"Movement: {t['activity']['steps']:,} of {targets['step_goal']:,} steps ({t['activity']['distance_km']:.2f} km, {t['activity']['active_minutes']} active minutes).",
         f"Training: {t['workouts']['completed']} of {t['workouts']['planned']} scheduled session(s) complete" + (" — scheduled rest day." if t["workouts"]["rest_day"] else "."),
         f"Recovery: {wk_rows['recovery']['status']} · {act['recovery']['status']}.",
     ]
