@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Meta-fit exercise demonstration placeholder">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#745E78"/><stop offset="1" stop-color="#4E5F4B"/></linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="60%"><stop offset="0" stop-color="#A492AD" stop-opacity=".85"/><stop offset="1" stop-color="#745E78" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#bg)"/>
+  <rect width="640" height="400" fill="url(#glow)"/>
+  <g fill="none" stroke="#E1D7CC" opacity=".28">
+    <circle cx="320" cy="200" r="150" stroke-width="1.5"/>
+    <circle cx="320" cy="200" r="112" stroke-width="1.5" stroke-dasharray="4 10"/>
+    <circle cx="320" cy="200" r="190" stroke-width="1" stroke-dasharray="2 14"/>
+    <path d="M40 200h560M320 10v380"/>
+  </g>
+  <!-- athletic figure silhouette -->
+  <g fill="#E1D7CC">
+    <circle cx="320" cy="90" r="27"/>
+    <path d="M286 124c18-10 50-10 68 0l26 70c4 12-2 22-14 24l-18 2-4 100c0 12-10 20-22 20h-18c-12 0-22-8-22-20l-4-100-18-2c-12-2-18-12-14-24Z"/>
+  </g>
+  <!-- dumbbell -->
+  <g fill="#CEAE9F">
+    <rect x="214" y="170" width="212" height="16" rx="8"/>
+    <rect x="196" y="146" width="30" height="64" rx="12"/>
+    <rect x="414" y="146" width="30" height="64" rx="12"/>
+    <rect x="232" y="154" width="20" height="48" rx="8" fill="#A4B09C"/>
+    <rect x="388" y="154" width="20" height="48" rx="8" fill="#A4B09C"/>
+  </g>
+  <!-- corner label -->
+  <g>
+    <rect x="28" y="28" width="220" height="44" rx="22" fill="#E1D7CC" opacity=".16"/>
+    <text x="50" y="57" font-family="Manrope, Arial, sans-serif" font-size="19" font-weight="700" fill="#FBF7F2" letter-spacing="2">DEMO COMING SOON</text>
+  </g>
+  <g opacity=".7"><circle cx="596" cy="44" r="7" fill="#CEAE9F"/><circle cx="566" cy="44" r="7" fill="#A4B09C"/></g>
+</svg>

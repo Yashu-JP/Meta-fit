@@ -1,0 +1,22 @@
+{
+  "name": "Meta-fit — 360° Fitness Intelligence",
+  "short_name": "Meta-fit",
+  "description": "A private, premium fitness intelligence workspace: nutrition analysis, 3D anatomy, workout planning, activity tracking and grounded AI observations.",
+  "start_url": "/#/app/home",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#E1D7CC",
+  "theme_color": "#745E78",
+  "categories": ["health", "fitness", "lifestyle"],
+  "icons": [
+    { "src": "/assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Log nutrition", "url": "/#/app/nutrition", "description": "Scan or describe a meal" },
+    { "name": "Workout planner", "url": "/#/app/workouts", "description": "Plan today's session" },
+    { "name": "Start activity", "url": "/#/app/activity", "description": "Track a walk or run" }
+  ]
+}

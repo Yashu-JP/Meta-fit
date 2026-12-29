@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+
+# Runtime data
+data/*.db
+data/*.db-*
+data/uploads/
+!data/.gitkeep
+
+# Node / tooling
+node_modules/
+playwright-report/
+test-results/
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

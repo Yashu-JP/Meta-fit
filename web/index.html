@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Meta-fit — 360° Fitness Intelligence</title>
+  <meta name="description" content="Meta-fit turns nutrition, training, 3D anatomy and daily movement into one private, clearly-explained fitness intelligence workspace.">
+  <meta name="theme-color" content="#745E78">
+  <meta name="color-scheme" content="light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Meta-fit">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/icon-32.png">
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/logo.svg">
+  <link rel="apple-touch-icon" href="/assets/icons/icon-180.png">
+  <link rel="stylesheet" href="/css/global.css">
+  <link rel="stylesheet" href="/css/layout.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/dashboard.css">
+  <link rel="stylesheet" href="/css/nutrition.css">
+  <link rel="stylesheet" href="/css/anatomy.css">
+  <link rel="stylesheet" href="/css/workout.css">
+  <link rel="stylesheet" href="/css/activity.css">
+  <link rel="stylesheet" href="/css/pages.css">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/three.module.min.js", "three/addons/": "/vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <div class="boot-splash" role="status" aria-label="Loading Meta-fit">
+      <div class="boot-mark">
+        <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <defs><linearGradient id="bootG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#745E78"/><stop offset="1" stop-color="#4E5F4B"/></linearGradient></defs>
+          <rect width="64" height="64" rx="19" fill="url(#bootG)"/>
+          <circle cx="32" cy="32" r="22" stroke="#E1D7CC" stroke-width="1.8" opacity=".9"/>
+          <path d="M32 17.5c4.4 3.4 5.7 7.8 3.4 12-1 1.8-2.3 3.1-3.4 4.4-1.1-1.3-2.4-2.6-3.4-4.4-2.3-4.2-1-8.6 3.4-12Z" fill="#F1E7DC"/>
+          <path d="M17.5 38h7l2.6-5.4 3.8 11 3.2-8 2.2 2.4h10.2" stroke="#CEAE9F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <strong class="boot-name">Meta-fit</strong>
+      <span class="boot-sub">Waking up your fitness intelligence…</span>
+      <span class="boot-bar"><span></span></span>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <div class="noscript-card">Meta-fit needs JavaScript enabled to render the interactive dashboard, 3D anatomy and planners.</div>
+  </noscript>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
