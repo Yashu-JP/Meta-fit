@@ -1,8 +1,7 @@
 // Nutrition tracker: daily log, meal analysis, water, scan and history.
 import { api, state, escapeHtml, num, todayISO, addDaysISO, fmtDate, formatVolume, openModal, confirmDialog, toast, setBusy, setFieldError, clearFormErrors, rerender } from './app.js';
 import { icon } from './icons.js';
-import { C, ring, lineChart, barChart, donutChart, horizontalBars, mountChart, compact } from './charts.js';
-import { loadingHtml, errorHtml, demoBannerHtml, bindRetry, emptyState, debounce } from './ui.js';
+import { loadingHtml, errorHtml, bindRetry, emptyState, debounce } from './ui.js';
 
 const MEAL_TYPES = [
   { key: 'breakfast', label: 'Breakfast', iconName: 'sun' },
@@ -72,12 +71,8 @@ export async function render(page, ctx) {
     const tg = day.targets || {};
     const p = day.percent || {};
     const remaining = day.remaining || {};
-    const macroSegs = (day.macro_distribution || []).map((m) => ({
-      label: m.label, value: Number(m.grams) || 0, display: `${num(m.grams, 0)} g`,
-      color: m.key === 'protein' ? C.evergreen : m.key === 'carbs' ? C.plum : C.apricotDeep,
-    }));
-    const calPct = pct(p.calories != null ? p.calories : p.calorie_percent);
-    const ringCenter = `<strong>${compact(t.calories || 0)}</strong><span>of ${compact(tg.calorie_target || 0)} kcal</span>`;
+    const calPct = Math.round(pct(p.calories != null ? p.calories : p.calorie_percent));
+    const macroPct = (key) => Math.round(pct(p[key] != null ? p[key] : p[`${key}_percent`]));
 
     const mealCards = (day.meals || []).map((meal) => {
       const meta = MEAL_TYPES.find((m) => m.key === meal.key) || { iconName: 'utensils', label: meal.label };
@@ -116,26 +111,29 @@ export async function render(page, ctx) {
             <button class="btn btn-primary btn-sm" type="button" data-add-meal="lunch">${icon('plus', 15)} Add food</button>
           </div>
           <div class="nutrition-summary">
-            <div class="nutrition-ring">${ring({
-              percent: calPct, size: 190, stroke: 15, from: C.lilac, to: C.plum, ticks: true,
-              center: ringCenter,
-            })}</div>
+            <div class="nutrition-score" role="group" aria-label="Calories logged versus target">
+              <small>Calories</small>
+              <strong>${num(t.calories || 0)}</strong>
+              <span>of ${num(tg.calorie_target || 0)} kcal target</span>
+              <b>${calPct}% of daily target</b>
+              <em>${num(Math.max(0, (Number(tg.calorie_target) || 0) - (Number(t.calories) || 0)))} kcal remaining</em>
+            </div>
             <div class="stack-sm">
               <div class="nutrition-macros">
                 <div class="macro-tile">
                   <small>Protein</small>
                   <strong>${num(t.protein_g || 0)}<small> g / ${num(tg.protein_target_g || 0)} g</small></strong>
-                  <div class="progress"><i style="width:${pct(p.protein_g != null ? p.protein_g : p.protein_percent)}%"></i></div>
+                  <span class="macro-num">${macroPct('protein_g')}% of target \u00b7 ${num((Number(t.protein_g) || 0) * 4)} kcal</span>
                 </div>
                 <div class="macro-tile">
                   <small>Carbs</small>
                   <strong>${num(t.carbs_g || 0)}<small> g / ${num(tg.carb_target_g || 0)} g</small></strong>
-                  <div class="progress plum"><i style="width:${pct(p.carbs_g != null ? p.carbs_g : p.carbs_percent)}%"></i></div>
+                  <span class="macro-num">${macroPct('carbs_g')}% of target \u00b7 ${num((Number(t.carbs_g) || 0) * 4)} kcal</span>
                 </div>
                 <div class="macro-tile">
                   <small>Fat</small>
                   <strong>${num(t.fat_g || 0)}<small> g / ${num(tg.fat_target_g || 0)} g</small></strong>
-                  <div class="progress apricot"><i style="width:${pct(p.fat_g != null ? p.fat_g : p.fat_percent)}%"></i></div>
+                  <span class="macro-num">${macroPct('fat_g')}% of target \u00b7 ${num((Number(t.fat_g) || 0) * 9)} kcal</span>
                 </div>
               </div>
               <div class="metric-strip">
@@ -161,7 +159,6 @@ export async function render(page, ctx) {
             </div>
             <span class="chip ${pct(p.water_ml != null ? p.water_ml : p.water_percent) >= 100 ? 'chip-sage' : 'chip-plum'}">${Math.round(pct(p.water_ml != null ? p.water_ml : p.water_percent))}%</span>
           </div>
-          <div class="progress"><i style="width:${pct(p.water_ml != null ? p.water_ml : p.water_percent)}%"></i></div>
           <div class="water-actions">
             ${[250, 500, 750].map((ml) => `<button class="btn btn-soft btn-sm" type="button" data-water="${ml}">${icon('droplet', 14)} +${ml} ml</button>`).join('')}
             <button class="btn btn-ghost btn-sm" type="button" data-water-undo ${(day.water_logs || []).length ? '' : 'disabled'}>${icon('minus', 14)} Undo last</button>
@@ -172,12 +169,12 @@ export async function render(page, ctx) {
         <section class="card">
           <div class="card-head">
             <div>
-              <span class="eyebrow">Photo / label</span>
+              <span class="eyebrow">Live camera</span>
               <h3>Scan a meal</h3>
-              <p class="card-sub">Upload a food photo. If vision is not configured you can confirm the item manually.</p>
+              <p class="card-sub">Point your camera at the whole plate. Frames are analysed live in memory and never uploaded or stored.</p>
             </div>
           </div>
-          <button class="btn btn-plum btn-block" type="button" data-scan>${icon('camera', 16)} Scan food photo</button>
+          <button class="btn btn-plum btn-block" type="button" data-scan>${icon('camera', 16)} Open live food scanner</button>
         </section>
 
         <section class="card">
@@ -207,7 +204,7 @@ export async function render(page, ctx) {
       <div class="metric-row"><span>Average protein</span><strong>${num(protein.avg_g || 0, 1)} g</strong></div>
       <div class="metric-row"><span>Hydration goal met</span><strong>${num(hydration.days_on_target || 0)} / ${num(hydration.days_tracked || 0)} days</strong></div>
       ${obs ? `<div class="obs-pill">${icon('sparkles', 16)}<div><strong>AI observation</strong>${escapeHtml(obs.observation || '')}</div></div>` : ''}
-      ${top.length ? `<div class="stack-sm"><span class="eyebrow">Most logged foods</span>${horizontalBars(top.map((f) => ({ label: f.name, value: f.count, meta: `${num(f.count)}x \u00b7 ${num(f.calories)} kcal` })), { format: (v) => `${num(v)}x` })}</div>` : ''}
+      ${top.length ? `<div class="stack-sm"><span class="eyebrow">Most logged foods</span><div class="list-rows">${top.map((f, i) => `<div class="list-row"><span class="list-row-icon">${num(i + 1)}</span><div class="list-row-body"><strong>${escapeHtml(f.name)}</strong><small>${num(f.count)} log${Number(f.count) === 1 ? '' : 's'} \u00b7 ${num(f.calories)} kcal total</small></div><div class="list-row-end">${num(Number(f.calories) / Math.max(Number(f.count) || 1, 1))} kcal<small>per log</small></div></div>`).join('')}</div></div>` : ''}
     </div>`;
   }
 
@@ -215,19 +212,34 @@ export async function render(page, ctx) {
     const h = s.history;
     const series = h?.series || [];
     if (!series.length) return '';
-    return `<section class="card nutrition-history chart-card">
+    const calTarget = h?.targets?.calorie_target || s.day?.targets?.calorie_target || 0;
+    const proTarget = h?.protein?.target_g || s.day?.targets?.protein_target_g || 0;
+    const rows = series.slice().reverse();
+    return `<section class="card nutrition-history">
       <div class="card-head">
         <div>
           <span class="eyebrow">History</span>
-          <h3>Last 14 days</h3>
-          <p class="card-sub">Logged calorie intake and protein against your current targets.</p>
-        </div>
-        <div class="segmented" role="tablist" aria-label="History views">
-          <button class="seg-btn ${s.tab === 'log' ? 'active' : ''}" type="button" data-tab="log">Calories</button>
-          <button class="seg-btn ${s.tab === 'protein' ? 'active' : ''}" type="button" data-tab="protein">Protein</button>
+          <h3>Last ${num(series.length)} days in numbers</h3>
+          <p class="card-sub">Logged calories, protein, carbs, fat and water per day against your current targets (${num(calTarget)} kcal \\u00b7 ${num(proTarget)} g protein).</p>
         </div>
       </div>
-      <div class="chart-wrap" id="nutrition-history-chart"></div>
+      <div class="table-wrap"><table class="data-table numeric-table">
+        <thead><tr><th>Day</th><th>Calories</th><th>Calorie target</th><th>Protein</th><th>Carbs</th><th>Fat</th><th>Fiber</th><th>Water</th></tr></thead>
+        <tbody>${rows.map((d) => {
+          const calP = calTarget > 0 ? Math.round(((Number(d.calories) || 0) / calTarget) * 100) : 0;
+          const proP = proTarget > 0 ? Math.round(((Number(d.protein_g) || 0) / proTarget) * 100) : 0;
+          return `<tr>
+            <td>${escapeHtml(d.label || fmtDate(d.date, { day: 'numeric', month: 'short' }))}${d.date === todayISO() ? ' \\u00b7 Today' : ''}</td>
+            <td>${d.logged ? `<strong>${num(d.calories || 0)} kcal</strong>` : '\u2014'}</td>
+            <td>${d.logged ? `${num(calP)}%` : '\u2014'}</td>
+            <td>${d.logged ? `${num(d.protein_g || 0, 1)} g${proTarget ? ` \\u00b7 ${num(proP)}%` : ''}` : '\u2014'}</td>
+            <td>${d.logged ? `${num(d.carbs_g || 0, 1)} g` : '\u2014'}</td>
+            <td>${d.logged ? `${num(d.fat_g || 0, 1)} g` : '\u2014'}</td>
+            <td>${d.logged ? `${num(d.fiber_g || 0, 1)} g` : '\u2014'}</td>
+            <td>${d.water_ml ? `${num(d.water_ml)} ml` : '\u2014'}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
     </section>`;
   }
 
@@ -244,7 +256,6 @@ export async function render(page, ctx) {
     }
     const day = s.day || {};
     root.innerHTML = `<div class="stack">
-      ${demoBannerHtml()}
       <div class="nutrition-top">
         <div>
           <span class="eyebrow">Nutrition</span>
@@ -264,31 +275,6 @@ export async function render(page, ctx) {
       ${dailySection()}
     </div>`;
     bind();
-    mountHistoryChart();
-  }
-
-  function mountHistoryChart() {
-    const el = root.querySelector('#nutrition-history-chart');
-    const series = s.history?.series || [];
-    if (!el || !series.length) return;
-    const labels = series.map((d) => d.label || d.date);
-    if (s.tab === 'protein') {
-      mountChart(el, (w) => barChart({
-        width: w, height: 226, labels, showValues: false,
-        series: [{ name: 'Protein (g)', color: C.evergreen, data: series.map((d) => d.protein_g) }],
-        target: s.history?.protein?.target_g || s.day?.targets?.protein_target_g || null,
-        targetLabel: `Target ${num(s.history?.protein?.target_g || s.day?.targets?.protein_target_g || 0)} g`,
-        valueFormat: (v) => `${num(v)} g`, legend: false,
-      }));
-    } else {
-      mountChart(el, (w) => lineChart({
-        width: w, height: 226, labels,
-        series: [{ name: 'Calories', color: C.plum, data: series.map((d) => d.logged ? d.calories : null) }],
-        target: s.history?.targets?.calorie_target || s.day?.targets?.calorie_target || null,
-        targetLabel: `Target ${num(s.history?.targets?.calorie_target || s.day?.targets?.calorie_target || 0)} kcal`,
-        valueFormat: (v) => compact(v), zeroFloor: true, legend: false,
-      }));
-    }
   }
 
   function bind() {
@@ -303,11 +289,6 @@ export async function render(page, ctx) {
     root.querySelectorAll('[data-water]').forEach((btn) => btn.addEventListener('click', () => addWater(Number(btn.dataset.water), btn)));
     root.querySelector('[data-water-undo]')?.addEventListener('click', (e) => undoWater(e.currentTarget));
     root.querySelector('[data-scan]')?.addEventListener('click', openScanModal);
-    root.querySelectorAll('[data-tab]').forEach((btn) => btn.addEventListener('click', () => {
-      s.tab = btn.dataset.tab;
-      root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b === btn));
-      mountHistoryChart();
-    }));
   }
 
   async function deleteMeal(id, btn) {
@@ -533,103 +514,268 @@ export async function render(page, ctx) {
   }
 
   function openScanModal() {
+    let stream = null;
+    let analyzing = false;
+    let starting = false;
     const modal = openModal({
-      title: 'Scan a meal',
-      subtitle: 'Upload a clear photo of your plate. The image is stored with the logged meal.',
-      body: `<div class="stack-sm">
-        <label class="field">
-          <span class="field-label">Meal photo</span>
-          <input class="input" name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" required>
-        </label>
-        <label class="field">
-          <span class="field-label">Optional hint <span class="optional">what is on the plate?</span></span>
-          <input class="input" name="hint" type="text" maxlength="160" placeholder="e.g. grilled salmon with rice and salad">
-        </label>
-        <div class="inline-note">${icon('info', 15)}<div>If the server has no vision provider configured, enter the food name and weight manually after upload and run a transparent reference estimate.</div></div>
+      title: 'Live food scanner',
+      subtitle: 'Point your camera at the whole plate. Each frame is analysed live in memory and never stored.',
+      size: 'modal-lg',
+      onClose: () => stopCamera(),
+      body: `<div class="scanner" data-scanner>
+        <div class="scanner-view" data-scan-view>
+          <video class="scanner-video" data-scan-video playsinline muted autoplay aria-label="Live camera preview of your food"></video>
+          <div class="scanner-frame" aria-hidden="true"><span class="sf-corner tl"></span><span class="sf-corner tr"></span><span class="sf-corner bl"></span><span class="sf-corner br"></span><span class="sf-scanline"></span></div>
+          <div class="scanner-live" data-live-dot hidden><i></i> Live camera</div>
+          <div class="scanner-overlay" data-scan-overlay>
+            <div class="scanner-start-card">
+              <span class="scanner-kicker">${icon('camera', 14)} Live camera scan</span>
+              <strong>Start the camera to scan a meal</strong>
+              <p>Center the full plate in the frame and hold steady. Works with your phone camera or webcam — no file uploads and no stored photos.</p>
+              <button class="btn btn-primary" type="button" data-scan-start>${icon('camera', 16)} Start live camera</button>
+              <small data-scan-error hidden></small>
+            </div>
+          </div>
+        </div>
+        <div class="scanner-fields">
+          <label class="field">
+            <span class="field-label">Optional hint <span class="optional">what is on the plate?</span></span>
+            <input class="input" name="hint" type="text" maxlength="160" placeholder="e.g. grilled salmon with rice and salad" data-scan-hint>
+          </label>
+          <p class="tiny muted scanner-privacy">${icon('shield', 13)} Camera frames are sent once for analysis and discarded immediately. Nothing is saved to your gallery or the server.</p>
+        </div>
         <div data-scan-result></div>
       </div>`,
-      footer: `<button class="btn btn-ghost" type="button" data-modal-close>Cancel</button>
-        <button class="btn btn-plum" type="button" data-run-scan>${icon('scan', 15)} Scan photo</button>`,
+      footer: `<button class="btn btn-ghost" type="button" data-modal-close>Close</button>
+        <button class="btn btn-soft" type="button" data-scan-start disabled>${icon('camera', 15)} Start camera</button>
+        <button class="btn btn-plum" type="button" data-run-scan disabled>${icon('scan', 15)} Capture &amp; analyse</button>`,
     });
-    const runBtn = modal.footer.querySelector('[data-run-scan]');
+    const modalEl = modal.layer.querySelector('.modal');
+    const video = modal.body.querySelector('[data-scan-video]');
+    const overlay = modal.body.querySelector('[data-scan-overlay]');
+    const errorEl = modal.body.querySelector('[data-scan-error]');
+    const liveDot = modal.body.querySelector('[data-live-dot]');
+    const hintEl = modal.body.querySelector('[data-scan-hint]');
     const resultEl = modal.body.querySelector('[data-scan-result]');
+    const startFootBtn = modal.footer.querySelector('[data-scan-start]');
+    const runBtn = modal.footer.querySelector('[data-run-scan]');
+    const canvas = document.createElement('canvas');
 
-    runBtn.addEventListener('click', async () => {
-      const file = modal.body.querySelector('[name="file"]')?.files?.[0];
-      if (!file) { toast('Choose an image first.', 'warning'); return; }
-      const hint = modal.body.querySelector('[name="hint"]')?.value.trim() || '';
-      const fd = new FormData();
-      fd.append('file', file);
-      if (hint) fd.append('hint', hint);
-      setBusy(runBtn, true, 'Scanning\u2026');
-      try {
-        const res = await api('/nutrition/scan', { method: 'POST', form: fd });
-        if (res.status === 'analyzed' && res.analysis) {
-          const a = res.analysis;
-          resultEl.innerHTML = `<div class="modal-section">
-            <h4>Photo estimate \u00b7 ${escapeHtml(a.recognized_name || '')}</h4>
-            <div class="food-preview-grid">
-              <div><small>Calories</small><strong>${num(a.calories)} kcal</strong></div>
-              <div><small>Protein</small><strong>${num(a.protein_g, 1)} g</strong></div>
-              <div><small>Carbs</small><strong>${num(a.carbs_g, 1)} g</strong></div>
-              <div><small>Fat</small><strong>${num(a.fat_g, 1)} g</strong></div>
-            </div>
-            <p class="tiny muted">${escapeHtml(a.estimate_note || '')}</p>
-            <div class="row wrap gap-sm">
-              <select class="select" name="scan_meal_type" style="max-width:200px">${mealTypeOptions('lunch')}</select>
-              <button class="btn btn-primary btn-sm" type="button" data-log-scan>${icon('check', 15)} Log this meal</button>
-            </div>
-          </div>`;
-          resultEl.querySelector('[data-log-scan]')?.addEventListener('click', async (e) => {
-            const mt = resultEl.querySelector('[name="scan_meal_type"]')?.value || 'lunch';
-            const btn = e.currentTarget;
-            setBusy(btn, true, 'Logging\u2026');
-            try {
-              await api('/nutrition/meals', {
-                method: 'POST',
-                body: {
-                  date: s.date, meal_type: mt, name: a.recognized_name || a.display_name || 'Scanned meal',
-                  weight_g: Number(a.weight_g || a.total_weight_g || 100), servings: Number(a.servings || 1),
-                  calories: Number(a.calories || 0), protein_g: Number(a.protein_g || 0), carbs_g: Number(a.carbs_g || 0), fat_g: Number(a.fat_g || 0),
-                  fiber_g: Number(a.fiber_g || 0), sugar_g: Number(a.sugar_g || 0), sodium_mg: Number(a.sodium_mg || 0), potassium_mg: Number(a.potassium_mg || 0),
-                  calcium_mg: Number(a.calcium_mg || 0), iron_mg: Number(a.iron_mg || 0), vitamins: a.vitamins || [], micronutrients: a.micronutrients || [],
-                  ingredients: a.ingredients || [], confidence: Number(a.confidence || 0.6), source: a.source || 'vision_estimate', image_url: a.image_url || res.image_url || null, notes: a.notes || null,
-                },
-              });
-              modal.close(true);
-              toast('Scanned meal logged.');
-              await reloadDayAndHistory();
-              paint();
-            } catch (err) {
-              toast(err.message, 'error');
-              setBusy(btn, false);
-            }
-          });
-        } else {
-          const suggestions = res.suggestions || [];
-          resultEl.innerHTML = `<div class="modal-section">
-            <h4>Vision not available</h4>
-            <p class="small muted">${escapeHtml(res.message || 'Enter the food name and weight to analyze manually.')}</p>
-            <div class="chips-wrap">${suggestions.map((f) => `<button class="chip chip-plum" type="button" data-scan-suggest="${escapeHtml(f.name)}" data-scan-weight="${num(f.default_serving_g || 100)}">${icon('plus', 12)} ${escapeHtml(f.name)}</button>`).join('')}</div>
-            <button class="btn btn-soft btn-sm" type="button" data-open-manual>${icon('apple', 15)} Enter food manually</button>
-          </div>`;
-          resultEl.querySelectorAll('[data-scan-suggest]').forEach((b) => b.addEventListener('click', () => {
-            modal.close(true);
-            openAddFoodModal('lunch');
-            const m = document.querySelector('.modal-layer:last-child');
-            const nameEl = m?.querySelector('[name="name"]');
-            const weightEl = m?.querySelector('[name="weight_g"]');
-            if (nameEl) nameEl.value = b.dataset.scanSuggest;
-            if (weightEl) weightEl.value = b.dataset.scanWeight;
-          }));
-          resultEl.querySelector('[data-open-manual]')?.addEventListener('click', () => { modal.close(true); openAddFoodModal('lunch'); });
-        }
-      } catch (err) {
-        toast(err.message, 'error');
-      } finally {
-        setBusy(runBtn, false);
+    function showError(message) {
+      if (!errorEl) return;
+      errorEl.hidden = !message;
+      errorEl.textContent = message || '';
+    }
+
+    function cameraErrorMessage(err) {
+      const name = err?.name || '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') return 'Camera permission was blocked. Allow camera access for this site in your browser settings, then press Start camera again.';
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found on this device. Open this page on a phone or a device with a webcam to scan live.';
+      if (name === 'NotReadableError') return 'The camera is already in use by another app. Close the other app and try again.';
+      return err?.message || 'The camera could not start. Check permissions and try again.';
+    }
+
+    function stopCamera() {
+      if (stream) {
+        stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
+        stream = null;
       }
-    });
+      if (video) video.srcObject = null;
+    }
+
+    function cameraReady() {
+      overlay.hidden = true;
+      liveDot.hidden = false;
+      runBtn.disabled = false;
+      startFootBtn.disabled = true;
+      startFootBtn.innerHTML = `${icon('refresh', 15)} Restart camera`;
+      modalEl.classList.add('is-camera-live');
+    }
+
+    function cameraIdle(message) {
+      overlay.hidden = false;
+      liveDot.hidden = true;
+      runBtn.disabled = true;
+      startFootBtn.disabled = false;
+      startFootBtn.innerHTML = `${icon('camera', 15)} ${message ? 'Retry camera' : 'Start camera'}`;
+      modalEl.classList.remove('is-camera-live');
+    }
+
+    async function startCamera() {
+      if (starting) return;
+      starting = true;
+      showError('');
+      if (!navigator.mediaDevices?.getUserMedia) {
+        cameraIdle(true);
+        showError('This browser or connection does not allow live camera access. Use HTTPS or localhost in a modern browser.');
+        starting = false;
+        return;
+      }
+      stopCamera();
+      runBtn.disabled = true;
+      startFootBtn.disabled = true;
+      overlay.hidden = false;
+      overlay.classList.add('is-loading');
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        });
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+        cameraReady();
+      } catch (err) {
+        stopCamera();
+        cameraIdle(true);
+        showError(cameraErrorMessage(err));
+      } finally {
+        starting = false;
+        overlay.classList.remove('is-loading');
+      }
+    }
+
+    function captureFrame() {
+      const w = video.videoWidth || 0;
+      const h = video.videoHeight || 0;
+      if (!w || !h) return Promise.resolve(null);
+      const maxSide = 1024;
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const g = canvas.getContext('2d');
+      if (!g) return Promise.resolve(null);
+      g.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.86));
+    }
+
+    function nutrientList(items) {
+      if (!Array.isArray(items) || !items.length) return '';
+      const rows = items.filter((x) => x && Number(x.amount) > 0);
+      if (!rows.length) return '<p class="tiny muted">No measurable amounts reported for this food.</p>';
+      return `<div class="scan-nutrient-grid">${rows.map((x) => `<div><span>${escapeHtml(x.name || x.key || '')}</span><strong>${escapeHtml(String(x.amount))}${x.unit ? ` ${escapeHtml(x.unit)}` : ''}</strong></div>`).join('')}</div>`;
+    }
+
+    function paintAnalysis(res) {
+      const a = res.analysis || {};
+      const vitamins = Array.isArray(a.vitamins) ? a.vitamins : [];
+      const micros = Array.isArray(a.micronutrients) ? a.micronutrients : [];
+      const ingredients = Array.isArray(a.ingredients) ? a.ingredients.filter(Boolean) : [];
+      resultEl.innerHTML = `<div class="modal-section scan-result">
+        <div class="scan-result-head">
+          <div><span class="eyebrow">Live scan result</span><h4>${escapeHtml(a.recognized_name || a.display_name || 'Scanned meal')}</h4></div>
+          <span class="chip chip-sage">${icon('checkCircle', 13)} ${escapeHtml(a.confidence_label || 'Estimated')} confidence · ${num(a.total_weight_g || a.weight_g || 0)} g</span>
+        </div>
+        <div class="scan-macro-grid">
+          <div class="scan-macro-primary"><small>Calories</small><strong>${num(a.calories)}</strong><span>kcal</span></div>
+          <div><small>Protein</small><strong>${num(a.protein_g, 1)} g</strong><span>${num((Number(a.protein_g) || 0) * 4)} kcal</span></div>
+          <div><small>Carbs</small><strong>${num(a.carbs_g, 1)} g</strong><span>${num((Number(a.carbs_g) || 0) * 4)} kcal</span></div>
+          <div><small>Fat</small><strong>${num(a.fat_g, 1)} g</strong><span>${num((Number(a.fat_g) || 0) * 9)} kcal</span></div>
+          <div><small>Fiber</small><strong>${num(a.fiber_g, 1)} g</strong><span>digestion</span></div>
+          <div><small>Sugar</small><strong>${num(a.sugar_g, 1)} g</strong><span>total</span></div>
+          <div><small>Sodium</small><strong>${num(a.sodium_mg, 0)} mg</strong><span>electrolyte</span></div>
+          <div><small>Potassium</small><strong>${num(a.potassium_mg, 0)} mg</strong><span>electrolyte</span></div>
+          <div><small>Calcium</small><strong>${num(a.calcium_mg, 0)} mg</strong><span>bone health</span></div>
+          <div><small>Iron</small><strong>${num(a.iron_mg, 1)} mg</strong><span>oxygen transport</span></div>
+        </div>
+        <div class="scan-section">
+          <span class="field-label">Vitamins</span>
+          ${nutrientList(vitamins)}
+        </div>
+        <div class="scan-section">
+          <span class="field-label">Other micronutrients</span>
+          ${nutrientList(micros)}
+        </div>
+        ${ingredients.length ? `<div class="scan-section"><span class="field-label">Detected ingredients</span><div class="chips-wrap">${ingredients.map((i) => `<span class="chip chip-ghost">${escapeHtml(i)}</span>`).join('')}</div></div>` : ''}
+        <p class="tiny muted">${escapeHtml(a.estimate_note || '')}${a.notes ? ` ${escapeHtml(a.notes)}` : ''}</p>
+        <div class="scan-result-actions">
+          <select class="select" name="scan_meal_type" aria-label="Meal type">${mealTypeOptions(a.meal_type || 'lunch')}</select>
+          <button class="btn btn-soft btn-sm" type="button" data-scan-again>${icon('camera', 15)} Scan again</button>
+          <button class="btn btn-primary btn-sm" type="button" data-log-scan>${icon('check', 15)} Log this meal</button>
+        </div>
+      </div>`;
+      resultEl.querySelector('[data-scan-again]')?.addEventListener('click', () => {
+        resultEl.innerHTML = '';
+        modalEl.classList.remove('has-result');
+      });
+      resultEl.querySelector('[data-log-scan]')?.addEventListener('click', async (e) => {
+        const mt = resultEl.querySelector('[name="scan_meal_type"]')?.value || 'lunch';
+        const btn = e.currentTarget;
+        setBusy(btn, true, 'Logging\u2026');
+        try {
+          await api('/nutrition/meals', {
+            method: 'POST',
+            body: {
+              date: s.date, meal_type: mt, name: a.recognized_name || a.display_name || 'Scanned meal',
+              weight_g: Number(a.weight_g || a.total_weight_g || 100), servings: Number(a.servings || 1),
+              calories: Number(a.calories || 0), protein_g: Number(a.protein_g || 0), carbs_g: Number(a.carbs_g || 0), fat_g: Number(a.fat_g || 0),
+              fiber_g: Number(a.fiber_g || 0), sugar_g: Number(a.sugar_g || 0), sodium_mg: Number(a.sodium_mg || 0), potassium_mg: Number(a.potassium_mg || 0),
+              calcium_mg: Number(a.calcium_mg || 0), iron_mg: Number(a.iron_mg || 0), vitamins: vitamins, micronutrients: micros,
+              ingredients: ingredients, confidence: Number(a.confidence || 0.6), source: a.source || 'vision_estimate', image_url: null, notes: a.notes || null,
+            },
+          });
+          modal.close(true);
+          toast('Scanned meal logged.');
+          await reloadDayAndHistory();
+          paint();
+        } catch (err) {
+          toast(err.message, 'error');
+          setBusy(btn, false);
+        }
+      });
+    }
+
+    function paintNeedsConfirmation(res) {
+      const suggestions = res.suggestions || [];
+      resultEl.innerHTML = `<div class="modal-section scan-result">
+        <h4>Could not identify that frame</h4>
+        <p class="small muted">${escapeHtml(res.message || 'Hold steady and try again, add a hint, or enter the food manually.')}</p>
+        <div class="chips-wrap">${suggestions.map((f) => `<button class="chip chip-plum" type="button" data-scan-suggest="${escapeHtml(f.name)}" data-scan-weight="${num(f.default_serving_g || 100)}">${icon('plus', 12)} ${escapeHtml(f.name)}</button>`).join('')}</div>
+        <div class="scan-result-actions">
+          <button class="btn btn-soft btn-sm" type="button" data-scan-again>${icon('camera', 15)} Scan again</button>
+          <button class="btn btn-soft btn-sm" type="button" data-open-manual>${icon('apple', 15)} Enter food manually</button>
+        </div>
+      </div>`;
+      resultEl.querySelector('[data-scan-again]')?.addEventListener('click', () => { resultEl.innerHTML = ''; });
+      resultEl.querySelectorAll('[data-scan-suggest]').forEach((b) => b.addEventListener('click', () => {
+        modal.close(true);
+        openAddFoodModal('lunch');
+        const m = document.querySelector('.modal-layer:last-child');
+        const nameEl = m?.querySelector('[name="name"]');
+        const weightEl = m?.querySelector('[name="weight_g"]');
+        if (nameEl) nameEl.value = b.dataset.scanSuggest;
+        if (weightEl) weightEl.value = b.dataset.scanWeight;
+      }));
+      resultEl.querySelector('[data-open-manual]')?.addEventListener('click', () => { modal.close(true); openAddFoodModal('lunch'); });
+    }
+
+    async function runScan() {
+      if (analyzing || !stream) return;
+      analyzing = true;
+      setBusy(runBtn, true, 'Analysing\u2026');
+      modal.body.querySelector('.scanner-view')?.classList.add('is-capturing');
+      try {
+        const blob = await captureFrame();
+        if (!blob) { toast('The camera frame is not ready yet. Hold steady for a moment and try again.', 'warning'); return; }
+        const hint = hintEl?.value.trim() || '';
+        const fd = new FormData();
+        fd.append('file', new File([blob], 'live-scan.jpg', { type: 'image/jpeg' }));
+        if (hint) fd.append('hint', hint);
+        const res = await api('/nutrition/scan', { method: 'POST', form: fd });
+        if (res.status === 'analyzed' && res.analysis) paintAnalysis(res);
+        else paintNeedsConfirmation(res);
+      } catch (err) {
+        toast(err.message || 'The live scan failed. Please try again.', 'error');
+      } finally {
+        analyzing = false;
+        modal.body.querySelector('.scanner-view')?.classList.remove('is-capturing');
+        setBusy(runBtn, false);
+        if (stream) runBtn.disabled = false;
+      }
+    }
+
+    startFootBtn.addEventListener('click', startCamera);
+    modal.body.querySelectorAll('[data-scan-start]').forEach((b) => b.addEventListener('click', startCamera));
+    runBtn.addEventListener('click', runScan);
   }
 
   await load(true);

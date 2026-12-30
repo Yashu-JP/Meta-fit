@@ -45,6 +45,7 @@ class OnboardingPayload(BaseModel):
     height_cm: float | None = None
     current_weight_kg: float | None = None
     target_weight_kg: float | None = None
+    body_fat_pct: float | None = None
     units: str = "metric"
     calorie_intake: float | None = None
     maintenance_calories: float | None = None
@@ -69,6 +70,7 @@ class ProfileUpdate(BaseModel):
     height_cm: float | None = None
     current_weight_kg: float | None = None
     target_weight_kg: float | None = None
+    body_fat_pct: float | None = None
     units: str | None = None
     calorie_intake: float | None = None
     maintenance_calories: float | None = None
@@ -120,6 +122,13 @@ def _apply_common(profile: Profile, payload: dict) -> dict:
 
     if payload.get("age") is not None and not (13 <= int(payload["age"]) <= 100):
         errors["age"] = "Age must be between 13 and 100."
+    if payload.get("body_fat_pct") is not None:
+        try:
+            bf = float(payload["body_fat_pct"])
+            if not (3 <= bf <= 70):
+                errors["body_fat_pct"] = "Body fat percentage must be between 3 and 70."
+        except (TypeError, ValueError):
+            errors["body_fat_pct"] = "Enter a body fat percentage between 3 and 70."
     if payload.get("date_of_birth"):
         try:
             dob = datetime.strptime(payload["date_of_birth"], "%Y-%m-%d").date()
@@ -211,6 +220,8 @@ def complete_onboarding(payload: OnboardingPayload, user: User = Depends(get_cur
         profile.date_of_birth = datetime.strptime(data["date_of_birth"], "%Y-%m-%d").date()
     if data.get("age") is not None:
         profile.age = int(data["age"])
+    if data.get("body_fat_pct") is not None:
+        profile.body_fat_pct = round(float(data["body_fat_pct"]), 1)
     profile.step_goal = int(data.get("step_goal") or 8000)
     profile.water_goal_ml = int(data.get("water_goal_ml") or 2500)
     profile.weekly_workout_target = int(data.get("training_frequency") or 4)
@@ -238,6 +249,8 @@ def update_profile(payload: ProfileUpdate, user: User = Depends(get_current_user
     for field, value in data.items():
         if field in {"date_of_birth"}:
             profile.date_of_birth = datetime.strptime(value, "%Y-%m-%d").date() if value else None
+        elif field == "body_fat_pct":
+            profile.body_fat_pct = round(float(value), 1) if value is not None else None
         elif field in {"mobile", "occupation", "gender"}:
             setattr(profile, field, (value or "").strip() or None)
         elif field in {"full_name", "email"}:

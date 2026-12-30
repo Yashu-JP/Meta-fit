@@ -228,7 +228,7 @@ def analytics_overview(db: Session, user: User, period: str = "weekly") -> dict:
         "end": today.isoformat(),
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "highlights": highlights,
-        "data_quality": {"level": level, "tracked_days": tracked_days, "note": "Sample preview data" if user.is_demo else ("Based on logged data" if tracked_days else "No tracked data yet")},
+        "data_quality": {"level": level, "tracked_days": tracked_days, "note": "Based on logged data" if tracked_days else "No tracked data yet"},
         "disclaimer": "Analytics use stored records and clearly labelled estimates. They are coaching insights, not medical measurements.",
     }
 
@@ -241,7 +241,7 @@ def analytics_overview(db: Session, user: User, period: str = "weekly") -> dict:
         "end": today.isoformat(),
         "generated_at": report["generated_at"],
         "targets": targets,
-        "goal": {"primary": profile.primary_goal, "label": targets["goal_label"], "is_demo": bool(user.is_demo)},
+        "goal": {"primary": profile.primary_goal, "label": targets["goal_label"]},
         "fitness_progress": dash["fitness_progress"],
         "summary": {
             "weight": {

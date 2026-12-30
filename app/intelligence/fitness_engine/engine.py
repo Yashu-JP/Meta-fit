@@ -343,7 +343,6 @@ def dashboard(db: Session, user: User, day: date | None = None) -> dict:
             "name": profile.full_name or user.name or "Athlete",
             "email": user.email,
             "avatar_url": user.avatar_url,
-            "is_demo": bool(user.is_demo),
             "initials": "".join(part[0] for part in (profile.full_name or user.name or "MF").split()[:2]).upper(),
             "member_since": user.created_at.date().isoformat() if user.created_at else None,
         },
@@ -385,6 +384,6 @@ def dashboard(db: Session, user: User, day: date | None = None) -> dict:
         "data_quality": {
             "level": quality_level,
             "days_tracked": days_tracked,
-            "note": "Sample preview data" if user.is_demo else ("Based on your logged data" if days_tracked else "No tracked data yet"),
+            "note": "Based on your logged data" if days_tracked else "No tracked data yet",
         },
     }

@@ -1,16 +1,44 @@
-// Body anatomy: interactive 3D / SVG body map, training & recovery heat overlay,
-// hotspot callouts, muscle library and training notes. All data is API driven.
-import { api, escapeHtml, num, fmtDate } from './app.js';
+// Body anatomy: detailed anatomical figures (male & female, front & back),
+// training load / recovery heat overlay, body-composition layer, muscle library
+// and training notes. Everything shown comes from the API and your own profile.
+import { api, escapeHtml, num, fmtDate, formatWeight, toast, setBusy } from './app.js';
 import { icon } from './icons.js';
 import { loadingHtml, errorHtml, bindRetry, emptyState, debounce } from './ui.js';
 import { mixColor, heatPalette, detailPanelHtml } from './anatomyui.js';
 import { createAnatomyViewer } from './anatomyviewer.js';
+import { BODYFAT_BANDS, bodyFatBand } from './anatomyfigure.js';
+
+const LAYERS = [
+  { key: 'muscles', label: 'Muscles', iconName: 'body' },
+  { key: 'composition', label: 'Body fat', iconName: 'scale' },
+  { key: 'core', label: 'Deep core', iconName: 'layers' },
+  { key: 'tendons', label: 'Tendons', iconName: 'pulse' },
+  { key: 'surface', label: 'Surface', iconName: 'user' },
+  { key: 'skeleton', label: 'Skeleton', iconName: 'grid' },
+];
+
+const LAYER_LABELS = {
+  muscles: 'Muscle layer',
+  composition: 'Body-fat layer',
+  core: 'Deep core layer',
+  tendons: 'Tendons layer',
+  surface: 'Surface layer',
+  skeleton: 'Skeleton layer',
+};
+
+const LAYER_NOTES = {
+  composition: 'Atlas body-fat reference plate matched to your body-fat percentage',
+  core: 'Deep core plate \u2014 ribs, spine and deep stabilisers',
+  tendons: 'Tendons and aponeuroses plate over the superficial muscles',
+  surface: 'Full surface shell plate from the anatomy atlas',
+  skeleton: 'Skeletal reference plate from the anatomy atlas',
+};
 
 export async function render(page, ctx) {
   const s = {
-    anat: null, analytics: null, loading: true, error: '',
-    region: 'all', query: '', selectedId: null, detailTab: 'overview',
-    view: 'front', layer: 'muscles', heatMode: 'load', auto: false, hoverId: null,
+    anat: null, analytics: null, profile: null, composition: null, loading: true, error: '',
+    gender: 'male', region: 'all', query: '', selectedId: null, detailTab: 'overview',
+    view: 'front', layer: 'muscles', heatMode: 'load', hoverId: null, fatBand: null,
     detail: null, exercises: [], detailLoading: false, exercisesLoading: false,
     detailCache: new Map(), exerciseCache: new Map(),
     loadMap: new Map(), recMap: new Map(),
@@ -47,12 +75,28 @@ export async function render(page, ctx) {
   }
 
   function heatColor(id) {
+    if (s.layer !== 'muscles') return '#E3B49C';
     if (s.heatMode === 'recovery') {
       const r = s.recMap.get(id);
       return r && r.recovery_pct != null ? mixColor('recovery', r.recovery_pct) : mixColor('load', 0);
     }
     const l = s.loadMap.get(id);
     return mixColor('load', l ? l.percent : 0);
+  }
+
+  function heatOpacity(id) {
+    if (s.layer !== 'muscles') return 0;
+    if (s.heatMode === 'recovery') {
+      const r = s.recMap.get(id);
+      return r && r.recovery_pct != null ? 0.52 : 0;
+    }
+    const l = s.loadMap.get(id);
+    return l && (l.sets || l.percent) ? 0.56 : 0;
+  }
+
+  function currentFatBand() {
+    const pct = s.composition?.body_fat_pct;
+    return s.fatBand != null ? s.fatBand : bodyFatBand(s.gender, pct);
   }
 
   function regionView(regionId) {
@@ -124,23 +168,80 @@ export async function render(page, ctx) {
   }
 
   function legendHtml() {
+    if (s.layer === 'composition') {
+      const band = currentFatBand();
+      return `<span class="muted small">Reference silhouette \u00b7 ${s.gender === 'female' ? 'female' : 'male'} \u00b7 ~${band}% body fat${s.fatBand == null && s.composition?.body_fat_pct != null ? ` (matched to your ${num(s.composition.body_fat_pct, 1)}%)` : ''}</span>`;
+    }
+    if (s.layer !== 'muscles') return `<span class="muted small">${escapeHtml(LAYER_NOTES[s.layer] || '')}</span>`;
     return `<span>${s.heatMode === 'recovery' ? 'Needs rest' : 'Untrained'}</span><i style="background:linear-gradient(90deg, ${heatPalette(s.heatMode).join(', ')})"></i><span>${s.heatMode === 'recovery' ? 'Recovered' : 'Peak volume'}</span>`;
+  }
+
+  function fatBandsHtml(c) {
+    const g = s.gender === 'female' ? 'female' : 'male';
+    const view = s.view === 'back' ? 'back' : 'front';
+    const bands = BODYFAT_BANDS[g];
+    const auto = bodyFatBand(g, c.body_fat_pct);
+    const active = currentFatBand();
+    return `<div class="anatomy-fat-bands">
+      <div class="afb-head">
+        <span class="eyebrow">Body-fat reference silhouettes \u00b7 ${view === 'back' ? 'posterior' : 'anterior'} ${g} atlas</span>
+        ${s.fatBand != null ? `<button class="chip chip-ghost afb-auto" type="button" data-fat-band="auto">${icon('target', 12)} Match my body fat</button>` : `<span class="chip chip-sage">${icon('check', 12)} Matched to you${c.body_fat_pct != null ? ` (${num(c.body_fat_pct, 1)}%)` : ''}</span>`}
+      </div>
+      <div class="afb-strip" role="group" aria-label="Preview body-fat reference silhouettes">
+        ${bands.map((b) => `<button class="afb-card ${Number(active) === b ? 'active' : ''}" type="button" data-fat-band="${b}" aria-pressed="${Number(active) === b}" title="Preview ${b}% body-fat reference">
+          <img src="assets/anatomy/bodyfat-${g}-${view}-${b}.webp" alt="" loading="lazy" draggable="false">
+          <span>${b}%${auto === b ? '<em>you</em>' : ''}</span>
+        </button>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  function compositionPanelHtml() {
+    const c = s.composition;
+    const p = s.profile || {};
+    const imperial = p.units === 'imperial';
+    const fatUnit = imperial ? 'lb' : 'kg';
+    const toMass = (kg) => (kg == null ? '\u2014' : imperial ? `${num(kg * 2.2046226218, 1)} lb` : `${num(kg, 1)} kg`);
+    if (!c) {
+      return `<div class="anatomy-comp-empty">${icon('info', 16)}<span>Add your height, weight, age and sex in Profile &amp; Settings to see body composition on the figure.</span><a class="btn btn-soft btn-sm" href="#/app/settings">Open settings</a></div>`;
+    }
+    const srcLabel = c.body_fat_source === 'measured' ? 'Measured' : c.body_fat_source === 'estimated' ? 'Estimated from BMI, age & sex' : 'Not available';
+    const range = c.body_fat_ideal_range ? `${c.body_fat_ideal_range[0]}\u2013${c.body_fat_ideal_range[1]}%` : '\u2014';
+    return `${fatBandsHtml(c)}
+    <div class="anatomy-comp-grid">
+      <div class="comp-metric comp-primary"><small>Body fat</small><strong>${c.body_fat_pct != null ? `${num(c.body_fat_pct, 1)}%` : '\u2014'}</strong><span>${escapeHtml(srcLabel)}${c.body_fat_category ? ` \u00b7 ${escapeHtml(c.body_fat_category)}` : ''}</span></div>
+      <div class="comp-metric"><small>Fat mass</small><strong>${toMass(c.fat_mass_kg)}</strong><span>${fatUnit} stored as fat</span></div>
+      <div class="comp-metric"><small>Lean mass</small><strong>${toMass(c.lean_mass_kg)}</strong><span>muscle, bone, water</span></div>
+      <div class="comp-metric"><small>BMI</small><strong>${num(c.bmi, 1)}</strong><span>${escapeHtml(c.bmi_category || '\u2014')}</span></div>
+      <div class="comp-metric"><small>BMR estimate</small><strong>${num(c.bmr_estimate)} kcal</strong><span>at rest per day</span></div>
+      <div class="comp-metric"><small>Reference range</small><strong>${range}</strong><span>common fitness range</span></div>
+    </div>
+    <div class="anatomy-comp-foot">
+      <form class="anatomy-fat-form" id="anatomy-fat-form" novalidate>
+        <label class="field"><span class="field-label">Measured body fat % <em class="optional">optional</em></span><input class="input" id="anatomy-fat-input" name="body_fat_pct" type="number" min="3" max="70" step="0.1" placeholder="e.g. 18.5" value="${p.body_fat_pct ?? ''}"></label>
+        <button class="btn btn-primary btn-sm" type="submit" data-save-fat>${icon('check', 14)} Update figure</button>
+        ${p.body_fat_pct != null ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-fat>Use estimate</button>` : ''}
+      </form>
+      <p class="anatomy-comp-note">${icon('info', 13)} ${escapeHtml(c.note || '')}</p>
+    </div>`;
   }
 
   function stageHtml(stats, hasData) {
     return `<section class="card anatomy-stage-card">
       <div class="anatomy-stage-top">
         <div class="ast-title">
-          <span class="eyebrow">3D anatomy explorer</span>
-          <h3 id="anatomy-view-title">${s.view === 'back' ? 'Posterior view' : 'Anterior view'}<span class="ast-dot">\u00b7</span><span class="muted">${s.layer === 'skeleton' ? 'Skeleton layer' : 'Muscle layer'}</span></h3>
+          <span class="eyebrow">Anatomical body map</span>
+          <h3 id="anatomy-view-title">${s.gender === 'female' ? 'Female' : 'Male'} \u00b7 ${s.view === 'back' ? 'posterior' : 'anterior'} view<span class="ast-dot">\u00b7</span><span class="muted">${LAYER_LABELS[s.layer] || 'Muscle layer'}</span></h3>
         </div>
         <div class="anatomy-toolbar">
+          <div class="segmented anatomy-seg" role="tablist" aria-label="Body model">
+            <button class="seg-btn ${s.gender === 'male' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.gender === 'male'}" data-gender="male">${icon('user', 14)} Male</button>
+            <button class="seg-btn ${s.gender === 'female' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.gender === 'female'}" data-gender="female">${icon('user', 14)} Female</button>
+          </div>
           <div class="segmented anatomy-seg" role="tablist" aria-label="Body view">
-            <button class="seg-btn ${s.view === 'front' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.view === 'front'}" data-view="front">${icon('user', 14)} Front</button>
+            <button class="seg-btn ${s.view === 'front' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.view === 'front'}" data-view="front">${icon('body', 14)} Front</button>
             <button class="seg-btn ${s.view === 'back' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.view === 'back'}" data-view="back">${icon('rotate', 14)} Back</button>
           </div>
-          <button class="tool-btn ${s.layer === 'skeleton' ? 'active' : ''}" type="button" data-layer-toggle aria-pressed="${s.layer === 'skeleton'}" title="Toggle skeleton layer">${icon('layers', 15)} <span>Skeleton</span></button>
-          <button class="tool-btn ${s.auto ? 'active' : ''}" type="button" data-auto aria-pressed="${s.auto}" title="Toggle slow rotation">${icon('rotate', 15)} <span>Spin</span></button>
           <button class="tool-btn" type="button" data-reset title="Reset view and filters">${icon('refresh', 15)} <span>Reset</span></button>
         </div>
       </div>
@@ -148,27 +249,34 @@ export async function render(page, ctx) {
         <div class="anatomy-callouts anatomy-callouts-left">${stats.slice(0, 2).map(calloutCard).join('')}</div>
         <div class="anatomy-canvas-wrap">
           <div class="anatomy-stage-halo" aria-hidden="true"></div>
-          <canvas id="anatomy-canvas" aria-label="Interactive 3D muscular figure. Drag to rotate, scroll to zoom, click a muscle."></canvas>
-          <div class="anatomy-fallback" id="anatomy-fallback"></div>
-          <div class="anatomy-hotspots" id="anatomy-hotspots"></div>
+          <div class="anatomy-zoom-layer" id="anatomy-zoom-layer">
+            <div class="anatomy-figure-host" id="anatomy-figure-host"></div>
+            <div class="anatomy-hotspots" id="anatomy-hotspots"></div>
+          </div>
           <div class="anatomy-zoom">
             <button type="button" data-zoom="in" aria-label="Zoom in">${icon('plus', 16)}</button>
             <button type="button" data-zoom="out" aria-label="Zoom out">${icon('minus', 16)}</button>
+            <button type="button" data-zoom="reset" aria-label="Reset zoom">${icon('maximize', 15)}</button>
           </div>
           ${hasData ? '' : `<div class="anatomy-empty-hint">${icon('info', 14)} <span>No workouts logged in this window \u2014 log a session to light up trained muscles.</span></div>`}
         </div>
         <div class="anatomy-callouts anatomy-callouts-right">${stats.slice(2).map(calloutCard).join('')}</div>
       </div>
       <div class="anatomy-mobile-stats">${stats.map(calloutCard).join('')}</div>
-      <div class="anatomy-stage-foot">
-        <div class="row wrap gap-sm">
-          <div class="segmented anatomy-heat-seg" role="tablist" aria-label="Map overlay">
-            <button class="seg-btn ${s.heatMode === 'load' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.heatMode === 'load'}" data-heat="load">${icon('flame', 14)} Training load</button>
-            <button class="seg-btn ${s.heatMode === 'recovery' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.heatMode === 'recovery'}" data-heat="recovery">${icon('pulse', 14)} Recovery</button>
-          </div>
-          <div class="anatomy-legend" aria-hidden="true">${legendHtml()}</div>
+      <div class="anatomy-layer-bar">
+        <div class="segmented anatomy-layer-seg" role="tablist" aria-label="Figure layer">
+          ${LAYERS.map((l) => `<button class="seg-btn ${s.layer === l.key ? 'active' : ''}" type="button" role="tab" aria-selected="${s.layer === l.key}" data-layer="${l.key}">${icon(l.iconName, 14)} ${l.label}</button>`).join('')}
         </div>
-        <span class="anatomy-hint" id="anatomy-hint">Drag to rotate \u00b7 scroll to zoom \u00b7 click a muscle</span>
+        <div class="segmented anatomy-heat-seg" role="tablist" aria-label="Muscle overlay" ${s.layer !== 'muscles' ? 'hidden' : ''}>
+          <button class="seg-btn ${s.heatMode === 'load' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.heatMode === 'load'}" data-heat="load">${icon('flame', 14)} Training load</button>
+          <button class="seg-btn ${s.heatMode === 'recovery' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.heatMode === 'recovery'}" data-heat="recovery">${icon('pulse', 14)} Recovery</button>
+        </div>
+        <div class="anatomy-legend" aria-hidden="true">${legendHtml()}</div>
+      </div>
+      <div class="anatomy-comp-panel" id="anatomy-comp-panel">${compositionPanelHtml()}</div>
+      <div class="anatomy-stage-foot">
+        <span class="anatomy-hint" id="anatomy-hint">Drag to pan \u00b7 scroll or pinch to zoom \u00b7 click a muscle for details</span>
+        <span class="anatomy-credit">Educational anatomy reference \u00b7 not a medical image</span>
       </div>
     </section>`;
   }
@@ -222,6 +330,12 @@ export async function render(page, ctx) {
     });
   }
 
+  function paintComposition() {
+    const el = root.querySelector('#anatomy-comp-panel');
+    if (!el) return;
+    el.innerHTML = compositionPanelHtml();
+  }
+
   function syncRegionChips() {
     root.querySelectorAll('[data-region-chip]').forEach((b) => {
       const on = (b.dataset.regionChip || 'all') === s.region;
@@ -237,17 +351,27 @@ export async function render(page, ctx) {
       b.classList.toggle('active', on);
       b.setAttribute('aria-selected', String(on));
     });
-    const layerBtn = root.querySelector('[data-layer-toggle]');
-    if (layerBtn) { layerBtn.classList.toggle('active', s.layer === 'skeleton'); layerBtn.setAttribute('aria-pressed', String(s.layer === 'skeleton')); }
-    const autoBtn = root.querySelector('[data-auto]');
-    if (autoBtn) { autoBtn.classList.toggle('active', s.auto); autoBtn.setAttribute('aria-pressed', String(s.auto)); }
-    const title = root.querySelector('#anatomy-view-title');
-    if (title) title.innerHTML = `${s.view === 'back' ? 'Posterior view' : 'Anterior view'}<span class="ast-dot">\u00b7</span><span class="muted">${s.layer === 'skeleton' ? 'Skeleton layer' : 'Muscle layer'}</span>`;
+    root.querySelectorAll('[data-gender]').forEach((b) => {
+      const on = b.dataset.gender === s.gender;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    root.querySelectorAll('[data-layer]').forEach((b) => {
+      const on = b.dataset.layer === s.layer;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
     root.querySelectorAll('[data-heat]').forEach((b) => {
       const on = b.dataset.heat === s.heatMode;
       b.classList.toggle('active', on);
       b.setAttribute('aria-selected', String(on));
     });
+    const genderChip = root.querySelector('#anatomy-gender-chip');
+    if (genderChip) genderChip.innerHTML = `${icon('body', 13)} ${s.gender === 'female' ? 'Female figure' : 'Male figure'}`;
+    const heatSeg = root.querySelector('.anatomy-heat-seg');
+    if (heatSeg) heatSeg.hidden = s.layer !== 'muscles';
+    const title = root.querySelector('#anatomy-view-title');
+    if (title) title.innerHTML = `${s.gender === 'female' ? 'Female' : 'Male'} \u00b7 ${s.view === 'back' ? 'posterior' : 'anterior'} view<span class="ast-dot">\u00b7</span><span class="muted">${LAYER_LABELS[s.layer] || 'Muscle layer'}</span>`;
     const legend = root.querySelector('.anatomy-legend');
     if (legend) legend.innerHTML = legendHtml();
   }
@@ -308,53 +432,113 @@ export async function render(page, ctx) {
     if (detail && window.matchMedia('(max-width: 960px)').matches) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  function setView(view) {
-    if ((view !== 'front' && view !== 'back') || s.view === view) return;
-    s.view = view;
-    s.auto = false;
+  function setView(next) {
+    if ((next !== 'front' && next !== 'back') || s.view === next) return;
+    s.view = next;
     syncStageButtons();
     viewer?.viewChanged();
+    paintComposition();
   }
 
-  function setLayer(layer) {
-    s.layer = layer === 'skeleton' ? 'skeleton' : 'muscles';
+  function setGender(next) {
+    if ((next !== 'male' && next !== 'female') || s.gender === next) return;
+    s.gender = next;
+    if (s.fatBand != null && !BODYFAT_BANDS[s.gender].includes(Number(s.fatBand))) s.fatBand = null;
+    syncStageButtons();
+    viewer?.viewChanged();
+    paintComposition();
+  }
+
+  function setFatBand(raw) {
+    if (raw === 'auto') {
+      if (s.fatBand == null) return;
+      s.fatBand = null;
+    } else {
+      const value = Number(raw);
+      if (!BODYFAT_BANDS[s.gender].includes(value) || s.fatBand === value) return;
+      s.fatBand = value;
+    }
+    paintComposition();
+    viewer?.refresh();
+  }
+
+  function setLayer(next) {
+    const layer = LAYERS.some((l) => l.key === next) ? next : 'muscles';
+    if (s.layer === layer) return;
+    s.layer = layer;
     syncStageButtons();
     viewer?.refresh();
+    paintList();
   }
 
   function setHeat(mode) {
     if ((mode !== 'load' && mode !== 'recovery') || s.heatMode === mode) return;
     s.heatMode = mode;
+    if (s.layer !== 'muscles') s.layer = 'muscles';
     syncStageButtons();
     viewer?.refresh();
     paintList();
-    paintDetail();
   }
 
   function resetStage() {
-    s.view = 'front'; s.layer = 'muscles'; s.auto = false; s.region = 'all'; s.query = '';
+    s.view = 'front'; s.layer = 'muscles'; s.region = 'all'; s.query = ''; s.fatBand = null;
     const search = root.querySelector('[data-search]');
     if (search) search.value = '';
     syncStageButtons();
     syncRegionChips();
-    if (viewer) viewer.reset();
-    viewer?.refresh();
+    viewer?.reset();
     paintList();
+    paintComposition();
+  }
+
+  async function saveBodyFat(rawValue, clear = false) {
+    const form = root.querySelector('#anatomy-fat-form');
+    const btn = form?.querySelector('[data-save-fat]');
+    let value = null;
+    if (!clear) {
+      if (rawValue === '' || rawValue == null) value = null;
+      else {
+        const parsed = Number(rawValue);
+        if (!Number.isFinite(parsed) || parsed < 3 || parsed > 70) {
+          toast('Body fat percentage must be between 3 and 70.', 'error');
+          root.querySelector('#anatomy-fat-input')?.focus();
+          return;
+        }
+        value = Math.round(parsed * 10) / 10;
+      }
+    }
+    setBusy(btn, true, 'Updating\u2026');
+    try {
+      const updated = await api('/profile', { method: 'PATCH', body: { body_fat_pct: value } });
+      s.profile = updated;
+      s.composition = updated.composition || s.composition;
+      viewer?.refresh();
+      paintComposition();
+      toast(value == null ? 'Figure now uses the BMI-based body-fat estimate.' : 'Body composition updated.', 'success');
+    } catch (err) {
+      toast(err?.message || 'Could not update body composition.', 'error');
+      if (btn) setBusy(btn, false);
+    }
   }
 
   function onClick(e) {
-    const t = e.target.closest?.('button, [data-muscle]');
+    const t = e.target.closest?.('button, [data-muscle], [data-save-fat]');
     if (!t || !root.contains(t)) return;
     if (t.dataset.dtab) {
       if (s.detailTab !== t.dataset.dtab) { s.detailTab = t.dataset.dtab; paintDetail(); }
       return;
     }
     if (t.dataset.view) { setView(t.dataset.view); return; }
-    if (t.matches('[data-layer-toggle]')) { setLayer(s.layer === 'skeleton' ? 'muscles' : 'skeleton'); return; }
-    if (t.matches('[data-auto]')) { s.auto = !s.auto; viewer?.setAuto(s.auto); syncStageButtons(); return; }
+    if (t.dataset.gender) { setGender(t.dataset.gender); return; }
+    if (t.dataset.layer) { setLayer(t.dataset.layer); return; }
     if (t.matches('[data-reset]')) { resetStage(); return; }
     if (t.dataset.heat) { setHeat(t.dataset.heat); return; }
-    if (t.dataset.zoom) { viewer?.zoom(t.dataset.zoom === 'in' ? 0.86 : 1.16); return; }
+    if (t.dataset.fatBand) { setFatBand(t.dataset.fatBand); return; }
+    if (t.dataset.zoom) {
+      if (t.dataset.zoom === 'reset') viewer?.reset(); else viewer?.zoom(t.dataset.zoom === 'in' ? 0.82 : 1.22);
+      return;
+    }
+    if (t.matches('[data-clear-fat]')) { saveBodyFat(null, true); return; }
     if (t.dataset.regionChip) { setRegion(t.dataset.regionChip); return; }
     if (t.dataset.muscle) { selectMuscle(t.dataset.muscle); return; }
     if (t.matches('[data-plan]')) { ctx.navigate('#/app/workouts'); return; }
@@ -362,6 +546,14 @@ export async function render(page, ctx) {
       const item = itemOf(s.selectedId);
       const q = `How should I train ${item?.name || 'this muscle'} based on my recent workouts and recovery?`;
       if (ctx.openAi) ctx.openAi(q);
+    }
+  }
+
+  function onSubmit(e) {
+    if (e.target?.id === 'anatomy-fat-form') {
+      e.preventDefault();
+      const input = root.querySelector('#anatomy-fat-input');
+      saveBodyFat(input ? input.value : '');
     }
   }
 
@@ -380,12 +572,12 @@ export async function render(page, ctx) {
       <div class="section-head">
         <div>
           <span class="eyebrow">Body Anatomy</span>
-          <h2>Interactive body map</h2>
-          <p class="muted small">Rotate a 3D muscular figure, tap any muscle for training notes and watch your logged volume light up each region.</p>
+          <h2>Anatomical body map</h2>
+          <p class="muted small">Explore realistic male and female muscular figures, tap any muscle for training notes and watch your logged volume light up each region.</p>
         </div>
         <div class="row wrap gap-sm">
-          <span class="chip chip-plum">${icon('layers', 13)} 3D body map</span>
-          <span class="chip chip-ghost">${icon('body', 13)} ${num(s.anat?.total || 0)} muscles</span>
+          <span class="chip chip-plum" id="anatomy-gender-chip">${icon('body', 13)} ${s.gender === 'female' ? 'Female figure' : 'Male figure'}</span>
+          <span class="chip chip-ghost">${icon('layers', 13)} ${num(s.anat?.total || 0)} muscles</span>
           <span class="chip chip-ghost">${icon('target', 13)} ${(s.anat?.regions || []).length} regions</span>
         </div>
       </div>
@@ -399,16 +591,13 @@ export async function render(page, ctx) {
     paintList();
     paintDetail();
     viewer = createAnatomyViewer({
-      root, s, heatColor, regionView, itemOf,
+      root, s, heatColor, heatOpacity, regionView, itemOf,
       onSelectMuscle: (id) => selectMuscle(id),
       onHotspotRegion: (regionId) => hotspotRegion(regionId),
-      onReady: (is3d) => {
-        const hint = root.querySelector('#anatomy-hint');
-        if (hint) hint.textContent = is3d ? 'Drag to rotate \u00b7 scroll to zoom \u00b7 click a muscle' : 'Tap a muscle on the map \u00b7 use Front / Back to flip the view';
-      },
     });
     viewer.build();
     root.addEventListener('click', onClick);
+    root.addEventListener('submit', onSubmit);
     root.addEventListener('input', onInput);
   }
 
@@ -417,13 +606,17 @@ export async function render(page, ctx) {
     s.error = '';
     if (!s.anat) root.innerHTML = loadingHtml('Loading anatomy library\u2026');
     try {
-      const [anat, analytics] = await Promise.all([
+      const [anat, analytics, profile] = await Promise.all([
         api('/anatomy/muscles'),
         api('/workouts/analytics?days=90').catch(() => null),
+        api('/profile').catch(() => null),
       ]);
       if (s.disposed) return;
       s.anat = anat;
       s.analytics = analytics;
+      s.profile = profile;
+      s.composition = profile?.composition || null;
+      s.gender = profile?.gender === 'female' ? 'female' : 'male';
       s.itemsById = new Map((anat.items || []).map((m) => [m.id, m]));
       s.regionsById = new Map((anat.regions || []).map((r) => [r.id, r]));
       buildMaps();
@@ -445,6 +638,7 @@ export async function render(page, ctx) {
   return () => {
     s.disposed = true;
     root.removeEventListener('click', onClick);
+    root.removeEventListener('submit', onSubmit);
     root.removeEventListener('input', onInput);
     if (viewer) { viewer.dispose(); viewer = null; }
   };

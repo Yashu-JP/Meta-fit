@@ -1,8 +1,8 @@
 // Analytics: weekly / monthly / daily reports, trends, adherence matrix and daily snapshot.
 import { api, state, escapeHtml, num, fmtDate, formatWeight, formatDistance, toast } from './app.js';
 import { icon } from './icons.js';
-import { C, ring, barChart, lineChart, mountChart, compact } from './charts.js';
-import { loadingHtml, errorHtml, demoBannerHtml, bindRetry, emptyState, fmtDateTime } from './ui.js';
+import { compact } from './charts.js';
+import { loadingHtml, errorHtml, bindRetry, emptyState, fmtDateTime } from './ui.js';
 
 const PERIODS = [
   { key: 'weekly', label: 'Weekly' },
@@ -49,14 +49,6 @@ export async function render(page, ctx) {
     } catch (err) { toast(err.message, 'error'); }
   }
 
-  function heroRing(overall) {
-    return ring({
-      percent: pct(overall), size: 152, stroke: 13, ticks: true,
-      from: '#E8C9B8', to: '#CFE0C7', track: 'rgba(255,255,255,.16)',
-      center: `<strong>${num(overall)}</strong><span>/ 100 index</span>`,
-    });
-  }
-
   function tile({ iconName, label, value, unit = '', note = '' }) {
     return `<div class="sm-tile">
       <div class="sm-top"><small>${escapeHtml(label)}</small><span class="sm-icon">${icon(iconName, 16)}</span></div>
@@ -88,7 +80,11 @@ export async function render(page, ctx) {
           <span class="chip">${icon('layers', 13)} ${num(d.range_days)}-day window</span>
         </div>
       </div>
-      <div class="analytics-ring">${heroRing(fp.overall || 0)}</div>
+      <div class="analytics-index" role="group" aria-label="Fitness progress index">
+        <small>Fitness progress index</small>
+        <strong>${num(fp.overall ?? 0)}<span>/100</span></strong>
+        <b>${escapeHtml(fp.label || 'Building baseline')}</b>
+      </div>
       <div class="ah-stats">
         <div><span>Fitness progress</span><strong>${escapeHtml(fp.label || '\u2014')}</strong></div>
         <div><span>Current weight</span><strong>${w.current != null ? formatWeight(w.current) : '\u2014'}</strong></div>
@@ -142,7 +138,6 @@ export async function render(page, ctx) {
       </div>
       ${comps.length ? `<div class="comp-list">${comps.map((c) => `<div class="comp-row">
         <div class="comp-head"><strong>${escapeHtml(c.label)}</strong><span>${num(c.score)}/100${c.value ? ` \u00b7 ${escapeHtml(c.value)}` : ''}</span></div>
-        <div class="comp-track"><i style="width:${pct(c.score)}%;${Number(c.score) >= 80 ? '' : Number(c.score) < 50 ? 'background:linear-gradient(90deg,var(--apricot),var(--warn));' : ''}"></i></div>
         <span class="comp-detail">${escapeHtml(c.detail || '')}${c.weight != null ? ` \u00b7 weight ${Math.round(Number(c.weight) * 100)}%` : ''}</span>
       </div>`).join('')}</div>` : emptyState('No signals yet', 'Log nutrition, activity and workouts to build this index.', 'chart')}
     </section>`;
@@ -175,49 +170,79 @@ export async function render(page, ctx) {
   function chartsMarkup() {
     const d = s.data;
     const series = d.series || [];
-    return `<div class="chart-grid">
-      <section class="card chart-card">
+    const weightPts = d.weight_points || [];
+    const target = d.targets?.calorie_target ?? null;
+    const stepGoal = d.targets?.step_goal ?? null;
+    const bucketLabel = s.period === 'daily' ? 'day' : s.period === 'monthly' ? 'month' : 'week';
+    const energyRows = series.slice().reverse().map((p) => {
+      const intake = p.calories_in == null ? null : Number(p.calories_in);
+      const burned = p.calories_burned == null ? null : Number(p.calories_burned);
+      const net = intake != null && burned != null ? intake - burned : null;
+      const diff = intake != null && target ? intake - Number(target) : null;
+      return `<tr>
+        <td>${escapeHtml(p.label || p.key || '')}</td>
+        <td>${intake != null ? `${num(intake)} kcal` : '\u2014'}</td>
+        <td>${burned != null ? `${num(burned)} kcal` : '\u2014'}</td>
+        <td>${net != null ? `${net > 0 ? '+' : ''}${num(net)} kcal` : '\u2014'}</td>
+        <td>${diff != null ? `${diff > 0 ? '+' : ''}${num(diff)} kcal` : '\u2014'}</td>
+      </tr>`;
+    }).join('');
+    const movementRows = series.slice().reverse().map((p) => {
+      const steps = p.steps == null ? null : Number(p.steps);
+      const gp = steps != null && stepGoal ? Math.round((steps / Number(stepGoal)) * 100) : null;
+      const vol = Number(p.workout_volume_kg) || 0;
+      return `<tr>
+        <td>${escapeHtml(p.label || p.key || '')}</td>
+        <td>${steps != null ? `<strong>${num(steps)}</strong>` : '\u2014'}</td>
+        <td>${gp != null ? `${num(gp)}%` : '\u2014'}</td>
+        <td>${num(p.distance_km || 0, 2)} km</td>
+        <td>${p.active_minutes != null ? `${num(p.active_minutes)} min` : '\u2014'}</td>
+        <td>${num(p.workouts_completed || 0)} / ${num(p.workouts_scheduled || 0)}</td>
+        <td>${vol ? `${compact(vol)} kg` : '\u2014'}</td>
+      </tr>`;
+    }).join('');
+    const weightRows = weightPts.slice().reverse().slice(0, 12).map((p) => `<tr><td>${escapeHtml(p.label || p.date)}</td><td><strong>${num(p.weight_kg, 1)} kg</strong></td></tr>`).join('');
+    return `<div class="stack">
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">Trend table</span>
+            <h3>Every ${bucketLabel} in numbers</h3>
+            <p class="card-sub">Average daily intake vs active burn per ${bucketLabel}, against your ${num(target)} kcal target, plus steps, movement and strength volume. Newest first.</p>
+          </div>
+        </div>
+        ${series.length ? `<div class="table-wrap"><table class="data-table numeric-table">
+          <thead><tr><th>${bucketLabel.charAt(0).toUpperCase() + bucketLabel.slice(1)}</th><th>Avg intake</th><th>Avg active burn</th><th>Net balance</th><th>vs calorie target</th></tr></thead>
+          <tbody>${energyRows}</tbody>
+        </table></div>` : emptyState('No energy data yet', 'Log meals and activity to see intake versus burn numbers.', 'flame')}
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">Movement &amp; training</span>
+            <h3>Steps, distance and strength by ${bucketLabel}</h3>
+            <p class="card-sub">Step average per ${bucketLabel} against your ${num(stepGoal)} step goal, total distance, active minutes and completed workouts with logged volume.</p>
+          </div>
+        </div>
+        ${series.length ? `<div class="table-wrap"><table class="data-table numeric-table">
+          <thead><tr><th>${bucketLabel.charAt(0).toUpperCase() + bucketLabel.slice(1)}</th><th>Steps</th><th>Step goal</th><th>Distance</th><th>Active time</th><th>Workouts</th><th>Strength volume</th></tr></thead>
+          <tbody>${movementRows}</tbody>
+        </table></div>` : emptyState('No movement data yet', 'Log steps or a session to see daily movement numbers.', 'footsteps')}
+      </section>
+      <section class="card">
         <div class="card-head">
           <div>
             <span class="eyebrow">Body weight</span>
-            <h3>Weight trend</h3>
-            <p class="card-sub">${(d.summary?.weight?.current != null) ? `Currently ${formatWeight(d.summary.weight.current)}${d.summary?.weight?.target != null ? ` toward ${formatWeight(d.summary.weight.target)}` : ''}.` : 'Log weigh-ins to build a trend.'}</p>
+            <h3>Recent weigh-ins</h3>
+            <p class="card-sub">${(d.summary?.weight?.current != null) ? `Currently ${formatWeight(d.summary.weight.current)}${d.summary?.weight?.target != null ? ` toward ${formatWeight(d.summary.weight.target)}` : ''}.` : 'Log weigh-ins to build a record.'}</p>
           </div>
         </div>
-        <div class="chart-wrap" id="an-weight-chart"></div>
+        ${weightRows ? `<div class="table-wrap"><table class="data-table numeric-table">
+          <thead><tr><th>Date</th><th>Weight</th></tr></thead>
+          <tbody>${weightRows}</tbody>
+        </table></div>` : emptyState('No weigh-ins yet', 'Log your weight from Profile & Settings to see your record.', 'scale')}
       </section>
-      <section class="card chart-card">
-        <div class="card-head">
-          <div>
-            <span class="eyebrow">Energy</span>
-            <h3>Intake vs burn</h3>
-            <p class="card-sub">Average daily intake and active burn per ${s.period === 'daily' ? 'day' : s.period === 'monthly' ? 'month' : 'week'} against your target.</p>
-          </div>
-        </div>
-        <div class="chart-wrap" id="an-energy-chart"></div>
-      </section>
-      <section class="card chart-card">
-        <div class="card-head">
-          <div>
-            <span class="eyebrow">Movement</span>
-            <h3>Steps &amp; distance</h3>
-            <p class="card-sub">Step average per bucket with your daily step goal.</p>
-          </div>
-        </div>
-        <div class="chart-wrap" id="an-steps-chart"></div>
-      </section>
-      <section class="card chart-card">
-        <div class="card-head">
-          <div>
-            <span class="eyebrow">Training</span>
-            <h3>Strength volume</h3>
-            <p class="card-sub">Logged volume (kg) from completed workouts in each bucket.</p>
-          </div>
-        </div>
-        <div class="chart-wrap" id="an-volume-chart"></div>
-      </section>
-    </div>
-    ${series.length === 0 ? '' : ''}`;
+    </div>`;
   }
 
   function dailyReportMarkup() {
@@ -243,7 +268,6 @@ export async function render(page, ctx) {
     if (s.error && !s.data) { root.innerHTML = errorHtml(s.error); bindRetry(root, () => load(true)); return; }
     const d = s.data;
     root.innerHTML = `<div class="stack">
-      ${demoBannerHtml()}
       <div class="section-head">
         <div>
           <span class="eyebrow">Analytics</span>
@@ -268,7 +292,6 @@ export async function render(page, ctx) {
       ${dailyReportMarkup()}
     </div>`;
     bind();
-    mountCharts();
   }
 
   function bind() {
@@ -279,60 +302,6 @@ export async function render(page, ctx) {
       await load(false);
       toast('Report refreshed.', 'success');
     }));
-  }
-
-  function mountCharts() {
-    const d = s.data;
-    if (!d) return;
-    const series = d.series || [];
-    const labels = series.map((p) => p.short_label || p.label || p.key);
-    const weightPts = d.weight_points || [];
-
-    const wEl = root.querySelector('#an-weight-chart');
-    if (wEl) {
-      if (weightPts.length >= 1) {
-        mountChart(wEl, (w) => lineChart({
-          width: w, height: 232, labels: weightPts.map((p) => p.label || p.date),
-          series: [{ name: 'Weight (kg)', color: C.plum, data: weightPts.map((p) => p.weight_kg) }],
-          target: d.summary?.weight?.target ?? null, targetLabel: `Target ${num(d.summary?.weight?.target ?? 0, 1)} kg`,
-          valueFormat: (v) => `${num(v, 1)}`, legend: false, dots: weightPts.length <= 40,
-        }));
-      } else wEl.innerHTML = emptyState('No weigh-ins yet', 'Log your weight from Profile & Settings to see the trend.', 'scale');
-    }
-
-    const eEl = root.querySelector('#an-energy-chart');
-    if (eEl && series.length) {
-      mountChart(eEl, (w) => barChart({
-        width: w, height: 232, labels,
-        series: [
-          { name: 'Intake', color: C.plum, data: series.map((p) => p.calories_in) },
-          { name: 'Burned', color: C.sageDeep, data: series.map((p) => p.calories_burned) },
-        ],
-        target: d.targets?.calorie_target ?? null,
-        targetLabel: `Target ${num(d.targets?.calorie_target ?? 0)}`,
-        valueFormat: (v) => compact(v), legend: true,
-      }));
-    } else if (eEl) eEl.innerHTML = emptyState('No energy data yet', 'Log meals and activity to see intake versus burn.', 'flame');
-
-    const stEl = root.querySelector('#an-steps-chart');
-    if (stEl && series.length) {
-      mountChart(stEl, (w) => barChart({
-        width: w, height: 232, labels,
-        series: [{ name: 'Steps', color: C.apricotDeep, data: series.map((p) => p.steps) }],
-        target: d.targets?.step_goal ?? null,
-        targetLabel: `Goal ${compact(d.targets?.step_goal ?? 0)}`,
-        valueFormat: (v) => compact(v), legend: false,
-      }));
-    } else if (stEl) stEl.innerHTML = emptyState('No movement data yet', 'Log steps or a session to see this chart.', 'footsteps');
-
-    const vEl = root.querySelector('#an-volume-chart');
-    if (vEl && series.length) {
-      mountChart(vEl, (w) => barChart({
-        width: w, height: 232, labels,
-        series: [{ name: 'Volume (kg)', color: C.evergreen, data: series.map((p) => p.workout_volume_kg ?? 0) }],
-        valueFormat: (v) => `${compact(v)} kg`, legend: false,
-      }));
-    } else if (vEl) vEl.innerHTML = emptyState('No workout volume yet', 'Complete a strength session to see training volume.', 'dumbbell');
   }
 
   await load(true);

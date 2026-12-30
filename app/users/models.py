@@ -20,6 +20,7 @@ class User(Base):
     avatar_url = Column(Text, nullable=True)
     auth_provider = Column(String(32), nullable=False, default="google")
     google_sub = Column(String(128), unique=True, nullable=True)
+    password_hash = Column(String(255), nullable=True)
     is_demo = Column(Boolean, nullable=False, default=False)
     is_active = Column(Boolean, nullable=False, default=True)
     onboarding_complete = Column(Boolean, nullable=False, default=False)

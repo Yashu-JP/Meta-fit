@@ -68,3 +68,22 @@
   .week-grid { gap: .25rem; }
   .week-day strong { font-size: .72rem; }
 }
+
+/* ---------------------------------------------------------------- numeric home score + target tiles */
+.home-score { flex: 0 0 auto; width: 182px; padding: 1rem 1.05rem; border-radius: 24px; background: rgba(255, 255, 255, .11); border: 1px solid rgba(255, 255, 255, .18); display: flex; flex-direction: column; gap: .1rem; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14); }
+.home-score small { font-size: .6rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--apricot-soft); }
+.home-score strong { font-family: var(--font-display); font-size: 2.7rem; line-height: 1.05; color: #FFFBF6; font-variant-numeric: tabular-nums; }
+.home-score strong span { font-size: .82rem; font-weight: 600; color: rgba(246, 238, 231, .7); margin-left: .18rem; }
+.home-score b { font-size: .78rem; color: #FFF8F1; }
+.home-score p { font-size: .66rem; line-height: 1.4; color: rgba(246, 238, 231, .7); margin: .25rem 0 0; }
+.mini-metric-card { display: flex; flex-direction: column; gap: .14rem; padding: .82rem .85rem; border-radius: 20px; background: linear-gradient(160deg, rgba(253, 250, 246, .94), rgba(245, 239, 231, .84)); border: 1px solid rgba(255, 255, 255, .78); box-shadow: var(--shadow-sm); min-width: 0; }
+.mm-top { display: flex; align-items: center; justify-content: space-between; gap: .3rem; }
+.mm-top small { font-size: .6rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mm-pct { font-size: .68rem; font-weight: 850; color: var(--evergreen); background: rgba(78, 95, 75, .1); padding: .1rem .4rem; border-radius: 999px; white-space: nowrap; }
+.mini-metric-card strong { font-family: var(--font-display); font-size: 1.24rem; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
+.mini-metric-card .mm-target { font-size: .68rem; color: var(--muted); font-weight: 650; }
+.mini-metric-card > small { font-size: .66rem; color: var(--muted); line-height: 1.38; margin-top: .18rem; }
+@media (max-width: 640px) {
+  .home-score { width: 100%; }
+  .mini-metric-card strong { font-size: 1.1rem; }
+}

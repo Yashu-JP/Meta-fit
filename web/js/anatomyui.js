@@ -3,31 +3,34 @@ import { escapeHtml, num, fmtDate } from './app.js';
 import { icon } from './icons.js';
 import { loadingHtml, emptyState } from './ui.js';
 
-// 3D anchor coordinates in metres (x: left/right, y: height, z: front/back).
+// Hotspot anchors in figure viewBox coordinates (420 x 900, centre x = 210).
 export const HOTSPOTS = {
   front: [
-    { region: 'head_neck', anchor: [0.1, 1.84, 0.12], label: false },
-    { region: 'shoulders', anchor: [-0.34, 1.58, 0.06], label: false },
-    { region: 'chest', anchor: [0.12, 1.4, 0.18], label: true },
-    { region: 'arms', anchor: [-0.36, 1.22, 0.06], label: false },
-    { region: 'core', anchor: [0.13, 1.12, 0.16], label: false },
-    { region: 'legs', anchor: [-0.15, 0.74, 0.12], label: true },
-    { region: 'lower_legs', anchor: [0.15, 0.34, 0.08], label: true },
+    { region: 'head_neck', x: 238, y: 128, label: false },
+    { region: 'shoulders', x: 298, y: 204, label: false },
+    { region: 'chest', x: 252, y: 232, label: true },
+    { region: 'arms', x: 318, y: 334, label: false },
+    { region: 'core', x: 240, y: 346, label: false },
+    { region: 'legs', x: 252, y: 524, label: true },
+    { region: 'lower_legs', x: 252, y: 720, label: true },
   ],
   back: [
-    { region: 'head_neck', anchor: [-0.1, 1.84, -0.12], label: false },
-    { region: 'shoulders', anchor: [0.34, 1.66, -0.06], label: true },
-    { region: 'back', anchor: [-0.12, 1.34, -0.17], label: true },
-    { region: 'arms', anchor: [0.36, 1.22, -0.08], label: false },
-    { region: 'glutes', anchor: [0.1, 0.96, -0.16], label: true },
-    { region: 'legs', anchor: [-0.15, 0.74, -0.12], label: false },
-    { region: 'lower_legs', anchor: [0.15, 0.34, -0.08], label: true },
+    { region: 'head_neck', x: 238, y: 128, label: false },
+    { region: 'shoulders', x: 294, y: 202, label: false },
+    { region: 'back', x: 254, y: 286, label: true },
+    { region: 'arms', x: 318, y: 334, label: false },
+    { region: 'glutes', x: 252, y: 452, label: true },
+    { region: 'legs', x: 252, y: 548, label: false },
+    { region: 'lower_legs', x: 252, y: 726, label: true },
   ],
 };
 
-// Static percentages matching the SVG fallback viewBox (0 0 260 520).
-export const SVG_X = (x) => ((130 + x * 236) / 260) * 100;
-export const SVG_Y = (y) => ((506 - y * 236) / 520) * 100;
+export const FIGURE_SIZE = { w: 420, h: 900, cx: 210, femaleScale: 1 };
+
+// Convert a viewBox anchor to percentage coordinates inside the rendered figure box.
+export function hotspotPercent(x, y) {
+  return [(x / FIGURE_SIZE.w) * 100, (y / FIGURE_SIZE.h) * 100];
+}
 
 const LOAD_STOPS = [
   [0, [199, 160, 145]],

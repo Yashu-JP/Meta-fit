@@ -1,8 +1,9 @@
 // Activity tracker: daily steps, GPS-style sessions, analytics and tabular reports.
-import { api, escapeHtml, num, todayISO, addDaysISO, fmtDate, formatDistance, formatPace, formatSpeed, formatClock, openModal, confirmDialog, toast, setBusy, setFieldError, clearFormErrors } from './app.js';
+import { api, state, escapeHtml, num, todayISO, addDaysISO, fmtDate, formatDistance, formatPace, formatSpeed, formatClock, openModal, confirmDialog, toast, setBusy, setFieldError, clearFormErrors } from './app.js';
 import { icon } from './icons.js';
-import { C, lineChart, barChart, donutChart, horizontalBars, mountChart, miniRouteSvg, compact, fmtPace } from './charts.js';
-import { loadingHtml, errorHtml, demoBannerHtml, bindRetry, emptyState } from './ui.js';
+import { miniRouteSvg, compact, fmtPace } from './charts.js';
+import { getStepTracker, computeStrideM } from './steptracker.js';
+import { loadingHtml, errorHtml, bindRetry, emptyState } from './ui.js';
 
 function pct(value) {
   const n = Number(value);
@@ -19,6 +20,7 @@ export async function render(page, ctx) {
     days: 30,
     analytics: null,
     sessions: null,
+    profile: null,
     report: null,
     reportPeriod: 'weekly',
     loading: true,
@@ -31,11 +33,12 @@ export async function render(page, ctx) {
   async function load() {
     s.loading = true; paint();
     try {
-      const [analytics, sessions] = await Promise.all([
+      const [analytics, sessions, profile] = await Promise.all([
         api(`/activity/analytics?days=${s.days}`),
         api('/activity/sessions?days=90'),
+        api('/profile').catch(() => null),
       ]);
-      s.analytics = analytics; s.sessions = sessions; s.error = '';
+      s.analytics = analytics; s.sessions = sessions; s.profile = profile; s.error = '';
       if (s.tab === 'reports') s.report = await api(`/activity/reports?period=${s.reportPeriod}&days=${s.days}`);
     } catch (err) { s.error = err.message || 'Unable to load activity data.'; }
     finally { s.loading = false; paint(); }
@@ -69,10 +72,14 @@ export async function render(page, ctx) {
     const t = a?.today || {};
     const totals = a?.totals || {};
     const ringPercent = pct(t.step_percent);
-    const ringSvg = ringFor(ringPercent, compact(t.steps || 0), `of ${compact(t.step_goal || 0)}`);
     return `<div class="activity-hero-grid">
       <section class="card activity-today-card">
-        <div class="activity-today-ring">${ringSvg}</div>
+        <div class="activity-today-stat" role="group" aria-label="Today's step progress">
+          <small>Today's steps</small>
+          <strong>${num(t.steps || 0)}</strong>
+          <span>of ${num(t.step_goal || 0)} goal</span>
+          <b>${num(ringPercent, 0)}% complete</b>
+        </div>
         <div class="stack-sm grow">
           <span class="eyebrow">Today \u00b7 ${escapeHtml(fmtDate(t.date || todayISO(), { weekday: 'long', day: 'numeric', month: 'long' }))}</span>
           <h3>${t.has_data ? `${num(t.steps || 0)} steps` : 'No steps logged yet'}</h3>
@@ -102,15 +109,40 @@ export async function render(page, ctx) {
     </div>`;
   }
 
-  function ringFor(percent, value, sub) {
-    // Local SVG ring so the hero does not depend on chart re-rendering.
-    const size = 150; const stroke = 13; const r = (size - stroke) / 2 - 3; const c = 2 * Math.PI * r;
-    const dash = (pct(percent) / 100) * c;
-    return `<div class="ring" style="width:${size}px;max-width:100%"><svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${Math.round(pct(percent))} percent of step goal">
-      <defs><linearGradient id="actRingG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#CEAE9F"/><stop offset="1" stop-color="#4E5F4B"/></linearGradient></defs>
-      <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="rgba(78,95,75,.12)" stroke-width="${stroke}"/>
-      <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="url(#actRingG)" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${(c - dash).toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
-    </svg><div class="ring-center"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(sub)}</span></div></div>`;
+  function stepsTableHtml(series) {
+    const rows = series.slice(-14).reverse();
+    if (!rows.length) return emptyState('No daily movement yet', 'Start the live walk tracker or log steps to build your daily table.', 'footsteps');
+    return `<div class="table-wrap"><table class="data-table numeric-table">
+      <thead><tr><th>Day</th><th>Steps</th><th>Goal met</th><th>Distance</th><th>Active time</th><th>Calories</th></tr></thead>
+      <tbody>${rows.map((d) => {
+        const goal = d.step_goal || series[0]?.step_goal || 0;
+        const p = goal > 0 ? Math.round(((d.steps || 0) / goal) * 100) : 0;
+        return `<tr${d.date === todayISO() ? ' class="is-today"' : ''}>
+          <td>${escapeHtml(d.label || fmtDate(d.date, { day: 'numeric', month: 'short' }))}</td>
+          <td><strong>${num(d.steps || 0)}</strong></td>
+          <td>${d.steps ? `${num(p)}%` : '\u2014'}</td>
+          <td>${d.distance_km ? formatDistance(d.distance_km, 2) : '\u2014'}</td>
+          <td>${d.active_minutes ? `${num(d.active_minutes)} min` : '\u2014'}</td>
+          <td>${d.calories_burned ? `${num(d.calories_burned)} kcal` : '\u2014'}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function weeklyTableHtml(weekly) {
+    if (!weekly.length) return emptyState('No weekly history', 'Weekly totals appear once you log steps or sessions.', 'calendar');
+    const rows = weekly.slice().reverse();
+    return `<div class="table-wrap"><table class="data-table numeric-table">
+      <thead><tr><th>Week of</th><th>Steps</th><th>Distance</th><th>Active time</th><th>Sessions</th><th>Load</th></tr></thead>
+      <tbody>${rows.map((w) => `<tr>
+        <td>${escapeHtml(w.label || fmtDate(w.week_start, { day: 'numeric', month: 'short' }))}</td>
+        <td><strong>${num(w.steps || 0)}</strong></td>
+        <td>${num(w.distance_km || 0, 2)} km</td>
+        <td>${num(w.active_minutes || 0)} min</td>
+        <td>${num(w.sessions || 0)}</td>
+        <td>${num(w.load || 0)}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
   }
 
   function overviewMarkup() {
@@ -126,19 +158,25 @@ export async function render(page, ctx) {
     const recovery = a.recovery || {};
     const pbs = a.pb_list || [];
     const monthly = a.monthly || [];
+    const weekly = load.weekly || [];
     const walk = wvr.walking || {}; const run = wvr.running || {};
+    const weekSteps = series.slice(-7).reduce((sum, d) => sum + (Number(d.steps) || 0), 0);
+    const weekDistance = series.slice(-7).reduce((sum, d) => sum + (Number(d.distance_km) || 0), 0);
+    const bestDay = series.reduce((best, d) => ((d.steps || 0) > (best?.steps || 0) ? d : best), null);
+    const walkKm = Number(walk.distance_km) || 0; const runKm = Number(run.distance_km) || 0;
+    const totalSessionKm = walkKm + runKm;
 
     return `<div class="stack">
-      <div class="chart-grid">
-        <section class="card chart-card">
-          <div class="card-head"><div><span class="eyebrow">Daily movement</span><h3>Steps over ${num(a.range_days || s.days)} days</h3><p class="card-sub">Goal ${num(series[0]?.step_goal || a.today?.step_goal || 0)} steps per day.</p></div></div>
-          <div class="chart-wrap" id="act-steps-chart"></div>
-        </section>
-        <section class="card chart-card">
-          <div class="card-head"><div><span class="eyebrow">Distance</span><h3>Distance covered</h3><p class="card-sub">Daily distance from tracked activity in kilometres.</p></div></div>
-          <div class="chart-wrap" id="act-distance-chart"></div>
-        </section>
-      </div>
+      <section class="card">
+        <div class="card-head"><div><span class="eyebrow">Daily movement</span><h3>Last 14 days in numbers</h3><p class="card-sub">Every day's steps, goal adherence, distance, active time and calories. Goal ${num(series[0]?.step_goal || a.today?.step_goal || 0)} steps per day.</p></div></div>
+        <div class="metric-strip" style="margin-bottom:.85rem">
+          <div><small>Steps this week</small><strong>${num(weekSteps)}</strong></div>
+          <div><small>Distance this week</small><strong>${formatDistance(weekDistance, 1)}</strong></div>
+          <div><small>Best day</small><strong>${bestDay ? `${num(bestDay.steps || 0)} steps` : '\u2014'}</strong></div>
+          <div><small>Best day date</small><strong>${bestDay ? escapeHtml(bestDay.label || fmtDate(bestDay.date, { day: 'numeric', month: 'short' })) : '\u2014'}</strong></div>
+        </div>
+        ${stepsTableHtml(series)}
+      </section>
 
       <div class="content-grid two-col">
         <section class="card">
@@ -172,26 +210,24 @@ export async function render(page, ctx) {
         </section>
       </div>
 
-      <div class="chart-grid">
-        <section class="card chart-card">
-          <div class="card-head"><div><span class="eyebrow">Endurance load</span><h3>Weekly training load</h3><p class="card-sub">${escapeHtml(load.status || '')}${load.ratio != null ? ` \u00b7 ratio ${num(load.ratio, 2)}` : ''}</p></div></div>
-          <div class="chart-wrap" id="act-load-chart"></div>
+      <div class="content-grid two-col">
+        <section class="card">
+          <div class="card-head"><div><span class="eyebrow">Endurance load</span><h3>Weekly training load by week</h3><p class="card-sub">${escapeHtml(load.status || '')}${load.ratio != null ? ` \u00b7 ratio ${num(load.ratio, 2)}` : ''}</p></div></div>
+          ${weeklyTableHtml(weekly)}
           ${load.detail ? `<p class="tiny muted" style="margin-top:.5rem">${escapeHtml(load.detail)}</p>` : ''}
         </section>
         <section class="card">
           <div class="card-head"><div><span class="eyebrow">Walk vs run</span><h3>Session mix</h3><p class="card-sub">${num(walk.sessions || 0)} walking \u00b7 ${num(run.sessions || 0)} running sessions.</p></div></div>
-          ${(walk.sessions || run.sessions) ? `<div class="donut-wrap">
-            <div class="donut-graphic">${donutChart({ size: 164, thickness: 21, segments: [
-              { label: 'Walking', value: Number(walk.distance_km) || 0, display: `${num(walk.distance_km || 0, 1)} km`, color: C.sageDeep },
-              { label: 'Running', value: Number(run.distance_km) || 0, display: `${num(run.distance_km || 0, 1)} km`, color: C.plum },
-            ], centerValue: `${num((Number(walk.distance_km) || 0) + (Number(run.distance_km) || 0), 1)}`, centerLabel: 'km sessions' })}</div>
-            <div class="stack-sm grow" style="min-width:180px">
-              <div class="metric-row"><span>Walking sessions</span><strong>${num(walk.sessions || 0)} \u00b7 ${num(walk.avg_distance_km || 0, 2)} km avg</strong></div>
-              <div class="metric-row"><span>Walking pace</span><strong>${walk.avg_pace ? escapeHtml(walk.avg_pace) + ' /km' : '\u2014'}</strong></div>
-              <div class="metric-row"><span>Running sessions</span><strong>${num(run.sessions || 0)} \u00b7 ${num(run.avg_distance_km || 0, 2)} km avg</strong></div>
-              <div class="metric-row"><span>Running pace</span><strong>${run.avg_pace ? escapeHtml(run.avg_pace) + ' /km' : '\u2014'}</strong></div>
+          ${(walk.sessions || run.sessions) ? `<div class="metric-strip" style="margin-bottom:.8rem">
+              <div><small>Walking distance</small><strong>${num(walkKm, 1)} km</strong></div>
+              <div><small>Running distance</small><strong>${num(runKm, 1)} km</strong></div>
+              <div><small>Total distance</small><strong>${num(totalSessionKm, 1)} km</strong></div>
+              <div><small>Walking share</small><strong>${totalSessionKm > 0 ? num((walkKm / totalSessionKm) * 100, 0) : '0'}%</strong></div>
             </div>
-          </div>` : emptyState('No GPS sessions yet', 'Log a walking or running session to compare distance and pace.', 'route')}
+            <div class="metric-row"><span>Walking sessions</span><strong>${num(walk.sessions || 0)} \u00b7 ${num(walk.avg_distance_km || 0, 2)} km avg</strong></div>
+            <div class="metric-row"><span>Walking pace</span><strong>${walk.avg_pace ? escapeHtml(walk.avg_pace) + ' /km' : '\u2014'}</strong></div>
+            <div class="metric-row"><span>Running sessions</span><strong>${num(run.sessions || 0)} \u00b7 ${num(run.avg_distance_km || 0, 2)} km avg</strong></div>
+            <div class="metric-row"><span>Running pace</span><strong>${run.avg_pace ? escapeHtml(run.avg_pace) + ' /km' : '\u2014'}</strong></div>` : emptyState('No GPS sessions yet', 'Log a walking or running session to compare distance and pace.', 'route')}
         </section>
       </div>
 
@@ -205,7 +241,6 @@ export async function render(page, ctx) {
           ${pbs.length ? `<div class="list-rows">${pbs.map((pb) => `<div class="list-row"><span class="list-row-icon">${icon('trophy', 17)}</span><div class="list-row-body"><strong>${escapeHtml(pb.label)}</strong><small>${escapeHtml(pb.detail || '')}${pb.date ? ` \u00b7 ${escapeHtml(fmtDate(pb.date, { day: 'numeric', month: 'short' }))}` : ''}</small></div><div class="list-row-end">${escapeHtml(pb.value || '')}</div></div>`).join('')}</div>` : emptyState('No personal bests yet', 'Complete GPS sessions to unlock distance and speed records.', 'trophy')}
         </section>
       </div>
-      ${a.sample_preview ? `<div class="inline-note warm">${icon('info', 15)}<div>These records are marked as sample preview data in your workspace.</div></div>` : ''}
     </div>`;
   }
 
@@ -290,7 +325,6 @@ export async function render(page, ctx) {
     if (s.loading && !s.analytics) { root.innerHTML = loadingHtml('Loading activity data\u2026'); return; }
     if (s.error && !s.analytics) { root.innerHTML = errorHtml(s.error); bindRetry(root, load); return; }
     root.innerHTML = `<div class="stack">
-      ${demoBannerHtml()}
       <div class="section-head">
         <div>
           <span class="eyebrow">Activity Tracker</span>
@@ -309,10 +343,25 @@ export async function render(page, ctx) {
       </div>
       ${s.error ? `<div class="inline-note danger">${icon('alert', 16)}<div>${escapeHtml(s.error)}</div></div>` : ''}
       ${heroMarkup()}
-      ${s.tab === 'overview' ? overviewMarkup() : s.tab === 'sessions' ? sessionsMarkup() : reportMarkup()}
+      ${s.tab === 'overview' ? `<div id="live-step-mount"></div>${overviewMarkup()}` : s.tab === 'sessions' ? sessionsMarkup() : reportMarkup()}
     </div>`;
     bind();
-    if (s.tab === 'overview') mountOverviewCharts();
+    if (s.tab === 'overview') mountLiveTracker();
+  }
+
+  function mountLiveTracker() {
+    const mount = root.querySelector('#live-step-mount');
+    if (!mount) return;
+    const tracker = getStepTracker();
+    const t = s.analytics?.today || {};
+    tracker.configure({
+      apiKey: state.config?.maps?.api_key || null,
+      weightKg: Number(s.profile?.current_weight_kg) || 70,
+      strideM: computeStrideM(s.profile),
+      dayGoal: Number(t.step_goal) || 8000,
+      onSaved: () => { refresh(); },
+    });
+    tracker.mount(mount);
   }
 
   function bind() {
@@ -332,34 +381,6 @@ export async function render(page, ctx) {
       try { await api(`/activity/sessions/${b.dataset.deleteSession}`, { method: 'DELETE' }); toast('Session deleted.'); await refresh(); }
       catch (err) { toast(err.message, 'error'); setBusy(b, false); }
     }));
-  }
-
-  function mountOverviewCharts() {
-    const series = s.analytics?.series || [];
-    if (!series.length) return;
-    const labels = series.map((d) => d.label || d.date);
-    const stepsEl = root.querySelector('#act-steps-chart');
-    if (stepsEl) mountChart(stepsEl, (w) => barChart({
-      width: w, height: 230, labels,
-      series: [{ name: 'Steps', color: C.plum, data: series.map((d) => d.steps || 0) }],
-      target: series[0]?.step_goal || null, targetLabel: `Goal ${compact(series[0]?.step_goal || 0)}`,
-      valueFormat: (v) => `${compact(v)} steps`, legend: false,
-    }));
-    const distEl = root.querySelector('#act-distance-chart');
-    if (distEl) mountChart(distEl, (w) => lineChart({
-      width: w, height: 230, labels,
-      series: [{ name: 'Distance (km)', color: C.evergreen, data: series.map((d) => d.distance_km || 0) }],
-      valueFormat: (v) => `${num(v, 1)}`, zeroFloor: true, legend: false,
-    }));
-    const loadEl = root.querySelector('#act-load-chart');
-    const weekly = s.analytics?.training_load?.weekly || [];
-    if (loadEl) {
-      if (weekly.length) mountChart(loadEl, (w) => barChart({
-        width: w, height: 220, labels: weekly.map((d) => d.label || ''),
-        series: [{ name: 'Load', color: C.apricotDeep, data: weekly.map((d) => d.load || 0) }],
-        valueFormat: (v) => num(v), legend: false,
-      })); else loadEl.innerHTML = emptyState('No load history', 'Log sessions to build a weekly load chart.', 'pulse');
-    }
   }
 
   function openStepsModal() {
@@ -470,5 +491,7 @@ export async function render(page, ctx) {
   }
 
   await load();
-  return () => {};
+  return () => {
+    getStepTracker().detach();
+  };
 }

@@ -51,7 +51,7 @@ function cleanError(data, status) {
   return { message: status ? `Request failed (${status}).` : 'Request failed.', code: 'error', fields: null, details: null };
 }
 
-const AUTH_FREE = new Set(['/auth/me', '/auth/logout', '/auth/google/url', '/auth/google', '/auth/demo', '/config/public', '/health']);
+const AUTH_FREE = new Set(['/auth/me', '/auth/logout', '/auth/signup', '/auth/login', '/auth/google/url', '/auth/google', '/config/public', '/health']);
 
 export async function api(path, { method = 'GET', body = undefined, form = null, auth = true, signal = undefined, quiet401 = false } = {}) {
   const headers = { Accept: 'application/json' };
@@ -79,7 +79,7 @@ export async function api(path, { method = 'GET', body = undefined, form = null,
 }
 
 export async function loadConfig() {
-  try { state.config = await api('/config/public', { auth: false }); } catch { state.config = state.config || { app_name: 'Meta-fit', version: '1.0.0', google_oauth_configured: false, demo_available: true, maps: { provider: 'vector_preview', api_key: null }, ai_configured: false, ai_label: 'Meta-fit rules engine', features: {} }; }
+  try { state.config = await api('/config/public', { auth: false }); } catch { state.config = state.config || { app_name: 'Meta-fit', version: '1.0.0', google_oauth_configured: false, maps: { provider: 'vector_preview', api_key: null }, ai_configured: false, ai_label: 'Meta-fit rules engine', features: {} }; }
   return state.config;
 }
 

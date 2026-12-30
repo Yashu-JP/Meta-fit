@@ -141,7 +141,7 @@ def export_data(response: Response, user: User = Depends(get_current_user), db: 
     payload: dict[str, Any] = {
         "exported_at": date.today().isoformat(),
         "app": {"name": settings.app_name, "version": settings.app_version},
-        "notice": "Sample preview workspace" if user.is_demo else "Personal Meta-fit data export",
+        "notice": "Personal Meta-fit data export",
         "account": {**public_user(user), "created_at": user.created_at.isoformat() if user.created_at else None},
         "profile": serialize_profile(profile, user),
         "settings": {"notifications": row.notifications, "privacy": row.privacy, "appearance": row.appearance},

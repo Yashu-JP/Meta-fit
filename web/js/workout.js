@@ -1,8 +1,8 @@
 // Workout planner: monthly calendar, upcoming sessions, analytics and workout editor.
 import { api, state, escapeHtml, num, todayISO, addDaysISO, fmtDate, openModal, confirmDialog, toast, setBusy, setFieldError, clearFormErrors } from './app.js';
 import { icon } from './icons.js';
-import { C, barChart, lineChart, horizontalBars, mountChart, compact } from './charts.js';
-import { loadingHtml, errorHtml, demoBannerHtml, bindRetry, emptyState } from './ui.js';
+import { compact } from './charts.js';
+import { loadingHtml, errorHtml, bindRetry, emptyState } from './ui.js';
 
 const FOCUS_OPTIONS = ['Upper Body', 'Lower Body', 'Full Body', 'Push', 'Pull', 'Legs', 'Cardio', 'Core', 'Mobility', 'Rest'];
 const STATUS_LABEL = { planned: 'Planned', completed: 'Completed', missed: 'Missed', rest: 'Rest day', partial: 'Partial' };
@@ -161,29 +161,36 @@ export async function render(page, ctx) {
     const strength = a.strength_progression || [];
     const duration = a.duration_trend || [];
     const recovery = a.recovery || {};
+    const weekRows = week.slice().reverse().filter((w) => (w.sessions || 0) > 0 || (w.volume_kg || 0) > 0 || (w.duration_min || 0) > 0);
     return `<div class="stack">
       <div class="stat-grid">
         <div class="stat-card"><div class="stat-top"><span class="stat-label">This week</span><span class="stat-icon">${icon('calendar', 16)}</span></div><div class="stat-value">${num(sum.week_sessions || 0)}<small>/ ${num(sum.week_target || 0)} sessions</small></div><div class="stat-note">${num(sum.week_planned || 0)} planned this week</div></div>
         <div class="stat-card tint-sage"><div class="stat-top"><span class="stat-label">30-day consistency</span><span class="stat-icon">${icon('target', 16)}</span></div><div class="stat-value">${num(sum.monthly_consistency_pct || 0)}<small>%</small></div><div class="stat-note">${num(sum.last_30_completed || 0)} of ${num(sum.last_30_scheduled || 0)} sessions completed</div></div>
-        <div class="stat-card tint-plum"><div class="stat-top"><span class="stat-label">Training volume</span><span class="stat-icon">${icon('dumbbell', 16)}</span></div><div class="stat-value">${compact(sum.total_volume_kg || 0)}<small>kg</small></div><div class="stat-note">${num(sum.total_reps || 0)} reps across ${num(sum.total_sessions || 0)} sessions</div></div>
+        <div class="stat-card tint-plum"><div class="stat-top"><span class="stat-label">Training volume</span><span class="stat-icon">${icon('dumbbell', 16)}</span></div><div class="stat-value">${num(sum.total_volume_kg || 0)}<small>kg</small></div><div class="stat-note">${num(sum.total_reps || 0)} reps across ${num(sum.total_sessions || 0)} sessions</div></div>
         <div class="stat-card tint-apricot"><div class="stat-top"><span class="stat-label">Average session</span><span class="stat-icon">${icon('timer', 16)}</span></div><div class="stat-value">${num(sum.avg_duration_min || 0)}<small>min</small></div><div class="stat-note">${num(sum.total_duration_min || 0)} min total \u00b7 ${num(sum.pr_count || 0)} PRs</div></div>
       </div>
 
-      <div class="chart-grid">
-        <section class="card chart-card">
-          <div class="card-head"><div><span class="eyebrow">Volume</span><h3>Weekly training volume</h3><p class="card-sub">Logged volume across completed sessions.</p></div></div>
-          <div class="chart-wrap" id="workout-volume-chart"></div>
+      <div class="content-grid two-col">
+        <section class="card">
+          <div class="card-head"><div><span class="eyebrow">Volume</span><h3>Weekly training numbers</h3><p class="card-sub">Completed sessions, logged volume and minutes for each week.</p></div></div>
+          ${weekRows.length ? `<div class="table-wrap"><table class="data-table numeric-table">
+            <thead><tr><th>Week of</th><th>Sessions</th><th>Volume</th><th>Duration</th></tr></thead>
+            <tbody>${weekRows.map((w) => `<tr><td>${escapeHtml(w.label || '')}</td><td><strong>${num(w.sessions || 0)}</strong></td><td>${num(w.volume_kg || 0)} kg</td><td>${num(w.duration_min || 0)} min</td></tr>`).join('')}</tbody>
+          </table></div>` : emptyState('No volume yet', 'Complete a workout with weights to see weekly volume numbers.', 'dumbbell')}
         </section>
-        <section class="card chart-card">
-          <div class="card-head"><div><span class="eyebrow">Duration</span><h3>Session length</h3><p class="card-sub">Duration of recent completed workouts.</p></div></div>
-          <div class="chart-wrap" id="workout-duration-chart"></div>
+        <section class="card">
+          <div class="card-head"><div><span class="eyebrow">Duration</span><h3>Recent session lengths</h3><p class="card-sub">Duration of your last ${num(duration.length)} completed workouts.</p></div></div>
+          ${duration.length ? `<div class="list-rows">${duration.slice().reverse().map((d) => `<div class="list-row"><span class="list-row-icon">${icon('timer', 17)}</span><div class="list-row-body"><strong>${escapeHtml(d.name || 'Workout')}</strong><small>${escapeHtml(fmtDate(d.date, { day: 'numeric', month: 'short' }))}</small></div><div class="list-row-end">${num(d.duration_min || 0)} min</div></div>`).join('')}</div>` : emptyState('No sessions yet', 'Complete a workout to see your session lengths.', 'timer')}
         </section>
       </div>
 
       <div class="content-grid two-col">
         <section class="card">
-          <div class="card-head"><div><span class="eyebrow">Balance</span><h3>Muscle group frequency</h3><p class="card-sub">Share of completed sets by muscle group.</p></div></div>
-          ${muscles.length ? horizontalBars(muscles.map((m) => ({ label: m.group, value: m.sets, meta: `${num(m.sets)} sets \u00b7 ${num(m.percent, 0)}%`, color: C.plum }))) : emptyState('No completed sets yet', 'Complete a workout to see your muscle balance.', 'dumbbell')}
+          <div class="card-head"><div><span class="eyebrow">Balance</span><h3>Muscle group frequency</h3><p class="card-sub">Sets and share of completed work by muscle group in the last 30 days.</p></div></div>
+          ${muscles.length ? `<div class="table-wrap"><table class="data-table numeric-table">
+            <thead><tr><th>Muscle group</th><th>Sets</th><th>Share of peak</th><th>Last trained</th></tr></thead>
+            <tbody>${muscles.map((m) => `<tr><td>${escapeHtml(m.group)}</td><td><strong>${num(m.sets)}</strong></td><td>${num(m.percent, 0)}%</td><td>${m.last_trained ? escapeHtml(fmtDate(m.last_trained, { day: 'numeric', month: 'short' })) : '\u2014'}</td></tr>`).join('')}</tbody>
+          </table></div>` : emptyState('No completed sets yet', 'Complete a workout to see your muscle balance.', 'dumbbell')}
         </section>
         <section class="card">
           <div class="card-head"><div><span class="eyebrow">Recovery</span><h3>Recovery status</h3><p class="card-sub">${escapeHtml(recovery.observation || 'Recovery notes appear from your logged training.')}</p></div><span class="chip ${recovery.status === 'Good' || recovery.status === 'Stable' ? 'chip-sage' : 'chip-apricot'}">${escapeHtml(recovery.status || 'Unknown')}</span></div>
@@ -192,15 +199,31 @@ export async function render(page, ctx) {
               <div><small>Scheduled rest days</small><strong>${num(recovery.rest_days_scheduled || 0)}</strong></div>
               <div><small>Sleep</small><strong>${escapeHtml(recovery.sleep || 'Not tracked')}</strong></div>
             </div>
-            ${(recovery.muscles || []).length ? `<div class="chips-wrap">${recovery.muscles.map((m) => `<span class="chip chip-ghost">${escapeHtml(m)}</span>`).join('')}</div>` : ''}
+            ${(recovery.muscles || []).length ? `<div class="chips-wrap">${recovery.muscles.map((m) => `<span class="chip chip-ghost">${escapeHtml(typeof m === 'string' ? m : (m.muscle_group || m.muscle || ''))}</span>`).join('')}</div>` : ''}
             ${prs.length ? `<div class="stack-sm"><span class="eyebrow">Personal records</span><div class="list-rows">${prs.slice(0, 5).map((pr) => `<div class="list-row"><span class="list-row-icon">${icon('trophy', 17)}</span><div class="list-row-body"><strong>${escapeHtml(pr.exercise)}</strong><small>${escapeHtml(pr.muscle_group || '')} \u00b7 ${escapeHtml(pr.date || '')}</small></div><div class="list-row-end">${num(pr.weight_kg, 1)} kg<small>est. 1RM ${num(pr.estimated_1rm, 1)} kg</small></div></div>`).join('')}</div></div>` : ''}
           </div>
         </section>
       </div>
 
       ${strength.length ? `<section class="card">
-        <div class="card-head"><div><span class="eyebrow">Strength</span><h3>Strength progression</h3><p class="card-sub">Estimated 1RM trend per exercise across logged sessions.</p></div></div>
-        <div class="strength-grid">${strength.slice(0, 6).map((it, idx) => `<div class="strength-item"><div class="row between"><strong>${escapeHtml(it.exercise)}</strong><span class="badge">${it.points?.length || 0} pts</span></div><div class="chart-wrap" id="strength-chart-${idx}"></div></div>`).join('')}</div>
+        <div class="card-head"><div><span class="eyebrow">Strength</span><h3>Strength progression</h3><p class="card-sub">Best estimated 1RM per week for your most-loaded lifts, with weight and reps used.</p></div></div>
+        <div class="strength-grid">${strength.slice(0, 6).map((it) => {
+          const pts = it.points || [];
+          const latest = pts[pts.length - 1];
+          const first = pts[0];
+          const delta = latest && first && latest.one_rm != null && first.one_rm != null ? Number(latest.one_rm) - Number(first.one_rm) : null;
+          return `<div class="strength-item">
+            <div class="row between"><strong>${escapeHtml(it.exercise)}</strong><span class="badge">${pts.length} week${pts.length === 1 ? '' : 's'}</span></div>
+            <div class="metric-strip" style="margin:.5rem 0">
+              <div><small>Latest est. 1RM</small><strong>${latest?.one_rm != null ? `${num(latest.one_rm, 1)} kg` : '\u2014'}</strong></div>
+              <div><small>Change</small><strong>${delta != null ? `${delta > 0 ? '+' : ''}${num(delta, 1)} kg` : '\u2014'}</strong></div>
+            </div>
+            <div class="table-wrap"><table class="data-table numeric-table">
+              <thead><tr><th>Week</th><th>Est. 1RM</th><th>Top set</th></tr></thead>
+              <tbody>${pts.map((p) => `<tr><td>${escapeHtml(p.label || p.week || '')}</td><td>${p.one_rm != null ? `${num(p.one_rm, 1)} kg` : '\u2014'}</td><td>${p.weight_kg != null ? `${num(p.weight_kg, 1)} kg \u00d7 ${num(p.reps || 0)}` : '\u2014'}</td></tr>`).join('')}</tbody>
+            </table></div>
+          </div>`;
+        }).join('')}</div>
       </section>` : ''}
     </div>`;
   }
@@ -211,7 +234,6 @@ export async function render(page, ctx) {
     if (s.error && !s.cal) { root.innerHTML = errorHtml(s.error); bindRetry(root, () => loadAll(true)); return; }
     const cal = s.cal || { year: s.year, month: s.month, days: [], summary: {} };
     root.innerHTML = `<div class="stack">
-      ${demoBannerHtml()}
       <div class="section-head">
         <div>
           <span class="eyebrow">Workout Planner</span>
@@ -231,40 +253,6 @@ export async function render(page, ctx) {
       ${s.view === 'calendar' ? calendarMarkup() : s.view === 'list' ? listMarkup() : analyticsMarkup()}
     </div>`;
     bind();
-    mountCharts();
-  }
-
-  function mountCharts() {
-    if (s.view !== 'analytics' || !s.analytics) return;
-    const a = s.analytics;
-    const week = a.weekly_volume || [];
-    const volEl = root.querySelector('#workout-volume-chart');
-    if (volEl) {
-      if (week.length) mountChart(volEl, (w) => barChart({
-        width: w, height: 226, labels: week.map((d) => d.label || ''),
-        series: [{ name: 'Volume (kg)', color: C.plum, data: week.map((d) => d.volume_kg || 0) }],
-        valueFormat: (v) => `${compact(v)} kg`, legend: false,
-      })); else volEl.innerHTML = emptyState('No volume yet', 'Complete a workout with weights to see weekly volume.', 'dumbbell');
-    }
-    const durEl = root.querySelector('#workout-duration-chart');
-    if (durEl) {
-      const trend = a.duration_trend || [];
-      if (trend.length) mountChart(durEl, (w) => lineChart({
-        width: w, height: 226, labels: trend.map((d) => d.label || ''),
-        series: [{ name: 'Duration (min)', color: C.evergreen, data: trend.map((d) => d.duration_min) }],
-        valueFormat: (v) => `${num(v)}m`, legend: false, zeroFloor: true, dots: true,
-      })); else durEl.innerHTML = emptyState('No sessions yet', 'Complete a workout to see your session length trend.', 'timer');
-    }
-    (a.strength_progression || []).slice(0, 6).forEach((it, idx) => {
-      const el = root.querySelector(`#strength-chart-${idx}`);
-      const pts = it.points || [];
-      if (!el || !pts.length) return;
-      mountChart(el, (w) => lineChart({
-        width: w, height: 150, labels: pts.map((p) => p.label || p.date || ''),
-        series: [{ name: 'Est. 1RM', color: C.apricotDeep, data: pts.map((p) => p.one_rm ?? p.estimated_1rm ?? p.value ?? p.weight_kg ?? null) }],
-        valueFormat: (v) => `${num(v, 0)} kg`, legend: false,
-      }));
-    });
   }
 
   function bind() {

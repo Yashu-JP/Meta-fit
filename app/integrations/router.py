@@ -21,7 +21,6 @@ def public_config():
         "version": settings.app_version,
         "environment": settings.environment,
         "google_oauth_configured": settings.google_oauth_configured,
-        "demo_available": settings.allow_demo_workspace,
         "ai_provider": provider["provider"],
         "ai_label": provider["label"],
         "ai_configured": provider["configured"],

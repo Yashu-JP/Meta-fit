@@ -533,5 +533,4 @@ def activity_analytics(db: Session, user: User, days: int = 30) -> dict:
         "monthly": list(monthly_map.values()),
         "sessions": [serialize_session(s) for s in sessions[:30]],
         "step_change_pct": _percent_change(recent_avg_steps, prev_avg_steps),
-        "sample_preview": bool(user.is_demo),
     }

@@ -1,44 +1,87 @@
-// Body-map viewer controller: manages 3D scene lifecycle, hotspots and SVG fallback.
-import { figureSvg } from './anatomyfigure.js';
-import { mountAnatomy3D } from './anatomy3d.js';
-import { HOTSPOTS, SVG_X, SVG_Y } from './anatomyui.js';
+// Anatomy figure viewer: detailed SVG body with pan/zoom, hotspot callouts and muscle selection.
+import { figureSvg, bodyFatBand, BODYFAT_BANDS } from './anatomyfigure.js';
+import { HOTSPOTS, hotspotPercent } from './anatomyui.js';
 
-export function createAnatomyViewer({ root, s, heatColor, regionView, itemOf, onSelectMuscle, onHotspotRegion, onReady }) {
-  let api3d = null;
-  let hsRefs = [];
-  let raf = 0;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export function createAnatomyViewer({ root, s, heatColor, heatOpacity, regionView, itemOf, onSelectMuscle, onHotspotRegion, onReady }) {
   let disposed = false;
-  let initStarted = false;
-  const tmp = { x: 0, y: 0, z: 0 };
+  let hsRefs = [];
+  const preloaded = new Set();
+  let view = { scale: 1, tx: 0, ty: 0 };
+  let drag = null;
+  let lastPointer = null;
   const $ = (sel) => root.querySelector(sel);
-  const wrap = () => $('.anatomy-canvas-wrap');
-  const visualState = () => ({
-    heatColor,
-    region: s.region,
-    regionOf: (id) => itemOf(id)?.region || null,
-    selectedId: s.selectedId,
-    layer: s.layer,
-  });
+  const layerEl = () => $('#anatomy-zoom-layer');
+  const host = () => $('#anatomy-figure-host');
+  const hsHost = () => $('#anatomy-hotspots');
 
-  function viewData(regionId) {
-    return regionView(regionId);
-  }
-
-  function paintFallback() {
-    const host = $('#anatomy-fallback');
-    if (!host) return;
-    host.innerHTML = figureSvg({
+  function visualState() {
+    return {
+      gender: s.gender === 'female' ? 'female' : 'male',
       view: s.view,
       layer: s.layer,
+      fatPct: s.composition?.body_fat_pct,
+      fatBand: s.fatBand,
       heatColor,
-      isDim: (id) => s.region !== 'all' && itemOf(id)?.region !== s.region,
-      isSelected: (id) => id === s.selectedId,
-    });
+      heatOpacity,
+      region: s.region,
+      regionOf: (id) => itemOf(id)?.region || null,
+      selectedId: s.selectedId,
+      hoverId: s.hoverId,
+    };
+  }
+
+  function preloadPlates() {
+    const g = s.gender === 'female' ? 'female' : 'male';
+    const v = s.view === 'back' ? 'back' : 'front';
+    const urls = [
+      `assets/anatomy/layer-${g}-muscles.webp`,
+      `assets/anatomy/layer-${g}-back-muscles.webp`,
+      ...['skeleton', 'core', 'tendons', 'shell'].map((k) => `assets/anatomy/layer-${g}-${k}.webp`),
+      ...BODYFAT_BANDS[g].map((b) => `assets/anatomy/bodyfat-${g}-${v}-${b}.webp`),
+    ];
+    // warm the current figure plate first so switching layers feels instant
+    const current = visualState();
+    const currentUrl = current.layer === 'composition'
+      ? `assets/anatomy/bodyfat-${g}-${v}-${current.fatBand != null ? current.fatBand : bodyFatBand(g, current.fatPct)}.webp`
+      : current.layer === 'muscles' && v === 'back'
+        ? `assets/anatomy/layer-${g}-back-muscles.webp`
+        : `assets/anatomy/layer-${g}-${current.layer === 'surface' ? 'shell' : current.layer === 'muscles' ? 'muscles' : current.layer}.webp`;
+    urls.sort((a, b) => (a === currentUrl ? -1 : b === currentUrl ? 1 : 0));
+    for (const u of urls) {
+      if (preloaded.has(u)) continue;
+      preloaded.add(u);
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = u;
+    }
+  }
+
+  function renderFigure() {
+    const h = host();
+    if (!h) return;
+    h.innerHTML = figureSvg(visualState());
+  }
+
+  function applyTransform() {
+    const el = layerEl();
+    if (el) el.style.transform = `translate(${view.tx.toFixed(1)}px, ${view.ty.toFixed(1)}px) scale(${view.scale.toFixed(3)})`;
+  }
+
+  function setZoom(next, keepCenter = true) {
+    const scale = clamp(next, 0.75, 3.4);
+    if (keepCenter) {
+      const k = scale / view.scale;
+      view.tx *= k; view.ty *= k;
+    }
+    view.scale = scale;
+    applyTransform();
   }
 
   function updateHotspotsMeta() {
     for (const ref of hsRefs) {
-      const v = viewData(ref.region);
+      const v = regionView(ref.region);
       ref.el.classList.toggle('is-active', s.region === ref.region);
       ref.el.classList.toggle('is-empty', !v.hasData);
       const dot = ref.el.querySelector('.hotspot-dot');
@@ -51,23 +94,21 @@ export function createAnatomyViewer({ root, s, heatColor, regionView, itemOf, on
     }
   }
 
-  function placeHotspotsStatic() {
+  function placeHotspots() {
     for (const ref of hsRefs) {
-      const [x, y] = ref.anchor;
-      const px = SVG_X(x); const py = SVG_Y(y);
+      const [px, py] = hotspotPercent(ref.x, ref.y, s.gender);
       ref.el.style.left = `${px}%`;
       ref.el.style.top = `${py}%`;
       ref.el.style.display = ref.side === s.view ? '' : 'none';
-      ref.el.style.opacity = '1';
-      ref.el.classList.toggle('label-right', px < 50);
-      ref.el.classList.toggle('label-left', px >= 50);
+      ref.el.classList.toggle('label-right', px < 55);
+      ref.el.classList.toggle('label-left', px >= 55);
     }
   }
 
   function buildHotspots() {
-    const host = $('#anatomy-hotspots');
-    if (!host) return;
-    host.innerHTML = '';
+    const h = hsHost();
+    if (!h) return;
+    h.innerHTML = '';
     hsRefs = [];
     for (const side of ['front', 'back']) {
       for (const hs of HOTSPOTS[side]) {
@@ -76,119 +117,154 @@ export function createAnatomyViewer({ root, s, heatColor, regionView, itemOf, on
         el.className = `hotspot${hs.label ? ' has-label' : ''}`;
         el.dataset.hotspotRegion = hs.region;
         el.dataset.side = side;
+        el.style.pointerEvents = 'auto';
         el.innerHTML = `<span class="hotspot-dot"></span><span class="hotspot-label"><strong></strong><small></small></span>`;
         el.addEventListener('click', (e) => { e.stopPropagation(); onHotspotRegion(hs.region); });
-        host.appendChild(el);
-        hsRefs.push({ el, side, region: hs.region, anchor: hs.anchor });
+        h.appendChild(el);
+        hsRefs.push({ el, side, region: hs.region, x: hs.x, y: hs.y });
       }
     }
     updateHotspotsMeta();
-    placeHotspotsStatic();
+    placeHotspots();
   }
 
-  function loop() {
-    cancelAnimationFrame(raf);
-    const tick = () => {
-      if (disposed || !api3d) return;
-      raf = requestAnimationFrame(tick);
-      const cs = api3d.cameraSide();
-      for (const ref of hsRefs) {
-        if (cs.side !== ref.side || cs.weight <= 0.01) { ref.el.style.display = 'none'; continue; }
-        const p = api3d.project(ref.anchor, tmp);
-        if (p.z > 1) { ref.el.style.display = 'none'; continue; }
-        ref.el.style.display = '';
-        ref.el.style.opacity = String(cs.weight.toFixed(2));
-        ref.el.style.left = `${p.x.toFixed(2)}%`;
-        ref.el.style.top = `${p.y.toFixed(2)}%`;
-        ref.el.classList.toggle('label-right', p.x < 50);
-        ref.el.classList.toggle('label-left', p.x >= 50);
+  function setHover(id) {
+    if (s.hoverId === id) return;
+    s.hoverId = id;
+    const h = host();
+    if (!h) return;
+    h.querySelectorAll('[data-muscle]').forEach((el) => el.classList.toggle('is-hover', id != null && el.dataset.muscle === id));
+  }
+
+  function bindPointer() {
+    const wrap = $('.anatomy-canvas-wrap');
+    const figHost = host();
+    if (!wrap || !figHost) return;
+
+    let moved = false;
+    let downShape = null;
+    wrap.addEventListener('pointerdown', (e) => {
+      if (e.button != null && e.button !== 0) return;
+      if (e.target.closest('.hotspot')) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty };
+      downShape = e.target.closest?.('[data-muscle]') || null;
+      moved = false;
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (drag && e.pointerId === drag.id) {
+        const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
+        if (!moved && Math.hypot(dx, dy) > 4) {
+          moved = true;
+          try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+          wrap.classList.add('is-panning');
+        }
+        if (moved) { view.tx = drag.tx + dx; view.ty = drag.ty + dy; applyTransform(); }
+        return;
+      }
+      if (e.pointerType === 'mouse') {
+        const shape = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-muscle]');
+        setHover(shape && figHost.contains(shape) ? shape.dataset.muscle : null);
+      }
+    });
+    const endDrag = (e) => {
+      if (drag && e.pointerId === drag.id) {
+        drag = null;
+        wrap.classList.remove('is-panning');
+        if (e.type === 'pointerup' && moved) {
+          // consume the click that follows a pan
+          const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+          wrap.addEventListener('click', swallow, { capture: true, once: true });
+          setTimeout(() => wrap.removeEventListener('click', swallow, { capture: true }), 60);
+        }
       }
     };
-    tick();
-  }
+    wrap.addEventListener('pointerup', endDrag);
+    wrap.addEventListener('pointercancel', endDrag);
+    wrap.addEventListener('pointerleave', () => { if (!drag) setHover(null); });
 
-  async function start3D() {
-    if (initStarted || disposed) return;
-    initStarted = true;
-    const canvas = $('#anatomy-canvas');
-    const host = wrap();
-    try {
-      if (!canvas || !host) throw new Error('canvas missing');
-      const probe = document.createElement('canvas');
-      if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) throw new Error('WebGL unavailable');
-      const [THREE, oc] = await Promise.all([
-        import('three'),
-        import('three/addons/controls/OrbitControls.js'),
-      ]);
-      if (disposed || !canvas.isConnected) return;
-      api3d = mountAnatomy3D({
-        THREE,
-        OrbitControls: oc.OrbitControls,
-        canvas,
-        onSelect: (id) => onSelectMuscle(id),
-        onHover: (id) => { s.hoverId = id; },
-      });
-      host.classList.add('is-3d');
-      api3d.apply(visualState());
-      api3d.flyTo(s.view, false);
-      if (s.auto) api3d.setAuto(true);
-      loop();
-      if (onReady) onReady(true);
-    } catch (err) {
-      api3d = null;
-      host?.classList.remove('is-3d');
-      placeHotspotsStatic();
-      if (onReady) onReady(false);
-      if (!disposed) console.warn('Meta-fit anatomy 3D viewer unavailable, using SVG body map.', err);
-    }
+    wrap.addEventListener('click', (e) => {
+      let shape = e.target.closest?.('[data-muscle]') || null;
+      if (!shape) {
+        const at = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-muscle]');
+        if (at && figHost.contains(at)) shape = at;
+      }
+      if (!shape && downShape && figHost.contains(downShape)) shape = downShape;
+      downShape = null;
+      if (shape && figHost.contains(shape)) {
+        onSelectMuscle(shape.dataset.muscle);
+      }
+    });
+
+    let wheelTimer = 0;
+    wrap.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && Math.abs(e.deltaY) < 2) return;
+      e.preventDefault();
+      clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        setZoom(view.scale * factor);
+      }, 10);
+    }, { passive: false });
+
+    // Touch pinch zoom
+    const touches = new Map();
+    let pinchStart = null;
+    wrap.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        const [a, b] = e.touches;
+        touches.set(a.identifier, { x: a.clientX, y: a.clientY });
+        touches.set(b.identifier, { x: b.clientX, y: b.clientY });
+        pinchStart = { dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), scale: view.scale };
+      }
+    }, { passive: true });
+    wrap.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && pinchStart) {
+        e.preventDefault();
+        const [a, b] = e.touches;
+        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        setZoom(pinchStart.scale * (dist / (pinchStart.dist || 1)));
+      }
+    }, { passive: false });
+    wrap.addEventListener('touchend', (e) => {
+      if (e.touches.length < 2) pinchStart = null;
+    }, { passive: true });
   }
 
   function refresh() {
     if (disposed) return;
-    if (api3d) api3d.apply(visualState()); else placeHotspotsStatic();
+    preloadPlates();
     updateHotspotsMeta();
-    paintFallback();
+    placeHotspots();
+    renderFigure();
   }
 
   function viewChanged() {
-    paintFallback();
-    if (api3d) {
-      api3d.setAuto(false);
-      api3d.flyTo(s.view, true);
-    } else {
-      placeHotspotsStatic();
-      updateHotspotsMeta();
-    }
+    refresh();
+    applyTransform();
   }
 
   function reset() {
-    s.view = 'front';
-    s.auto = false;
-    if (api3d) { api3d.setAuto(false); api3d.resetView(); } else { placeHotspotsStatic(); updateHotspotsMeta(); }
-    paintFallback();
-  }
-
-  function setAuto(on) {
-    s.auto = Boolean(on);
-    if (api3d) api3d.setAuto(s.auto);
+    view = { scale: 1, tx: 0, ty: 0 };
+    applyTransform();
+    refresh();
   }
 
   function zoom(factor) {
-    if (api3d) api3d.zoom(factor);
+    setZoom(view.scale * factor);
   }
 
   function build() {
     buildHotspots();
-    paintFallback();
-    start3D();
+    renderFigure();
+    applyTransform();
+    bindPointer();
+    if (onReady) onReady(false);
   }
 
   function dispose() {
     disposed = true;
-    cancelAnimationFrame(raf);
-    if (api3d) { try { api3d.dispose(); } catch { /* ignore */ } }
-    api3d = null;
+    hsRefs = [];
   }
 
-  return { build, refresh, viewChanged, reset, setAuto, zoom, dispose, is3D: () => Boolean(api3d) };
+  return { build, refresh, viewChanged, reset, zoom, setAuto: () => {}, dispose, is3D: () => false };
 }

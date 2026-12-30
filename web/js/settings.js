@@ -5,7 +5,7 @@ import {
   refreshProfile, logout, getToken, API,
 } from './app.js';
 import { icon } from './icons.js';
-import { C, lineChart, mountChart, compact } from './charts.js';
+import { compact } from './charts.js';
 import { loadingHtml, errorHtml, bindRetry, emptyState, applyAppearance, fmtDateTime, debounce } from './ui.js';
 
 const TABS = [
@@ -174,14 +174,19 @@ export async function render(page, ctx) {
         </div>
         <span class="chip chip-plum">${icon('scale', 13)} ${current != null ? formatWeight(current) : '\u2014'}${p.target_weight_kg != null ? ` \u2192 ${formatWeight(p.target_weight_kg)}` : ''}</span>
       </div>
-      ${items.length ? `<div class="chart-wrap" id="weight-history-chart"></div>
-        <div class="list-rows" style="margin-top:.8rem">
-          ${recent.map((w) => `<div class="list-row">
-            <span class="list-row-icon">${icon('scale', 16)}</span>
-            <div class="list-row-body"><strong>${escapeHtml(fmtDate(w.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</strong><small>${escapeHtml(w.note || 'Weigh-in')}</small></div>
-            <div class="list-row-end"><strong>${formatWeight(w.weight_kg)}</strong></div>
-          </div>`).join('')}
-        </div>` : ''}
+      ${items.length ? `<div class="table-wrap"><table class="data-table numeric-table">
+        <thead><tr><th>Date</th><th>Weight</th><th>Change</th><th>Note</th></tr></thead>
+        <tbody>${items.slice().reverse().map((w, idx, arr) => {
+          const prev = arr[idx + 1];
+          const delta = prev && prev.weight_kg != null && w.weight_kg != null ? Number(w.weight_kg) - Number(prev.weight_kg) : null;
+          return `<tr>
+            <td>${escapeHtml(fmtDate(w.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</td>
+            <td><strong>${formatWeight(w.weight_kg)}</strong></td>
+            <td>${delta != null ? `${delta > 0 ? '+' : ''}${num(delta, 1)} kg` : '\u2014'}</td>
+            <td>${escapeHtml(w.note || 'Weigh-in')}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>` : emptyState('No weigh-ins yet', 'Log your weight to start a numeric record.', 'scale')}
     </section>`;
   }
 
@@ -219,7 +224,15 @@ export async function render(page, ctx) {
           <label class="field"><span class="field-label">Units</span>${sel('units', p.units || 'metric', [['metric', 'Metric (kg, km, cm)'], ['imperial', 'Imperial (lb, mi, in)']])}</label>
           <label class="field"><span class="field-label">Activity level</span>${sel('activity_level', p.activity_level || 'moderately_active', ACTIVITY_LEVELS)}</label>
           <label class="field"><span class="field-label">Workout experience</span>${sel('workout_experience', p.workout_experience || 'beginner', EXPERIENCE)}</label>
+          <label class="field"><span class="field-label">Body fat % <span class="optional">optional, measured</span></span><input class="input" name="body_fat_pct" type="number" min="3" max="70" step="0.1" placeholder="e.g. 18.5" value="${p.body_fat_pct ?? ''}"><span class="field-hint">Leave blank to estimate from BMI, age and sex. Used by the anatomy figure.</span></label>
         </div>
+        ${p.composition ? `<div class="metric-strip">
+          <div><small>Body fat</small><strong>${num(p.composition.body_fat_pct, 1)}%</strong><span>${escapeHtml(p.composition.body_fat_estimated ? 'Estimated' : p.composition.body_fat_category || '')}</span></div>
+          <div><small>Fat mass</small><strong>${num(p.composition.fat_mass_kg, 1)} kg</strong></div>
+          <div><small>Lean mass</small><strong>${num(p.composition.lean_mass_kg, 1)} kg</strong></div>
+          <div><small>BMI</small><strong>${num(p.composition.bmi, 1)}</strong><span>${escapeHtml(p.composition.bmi_category || '')}</span></div>
+          <div><small>BMR estimate</small><strong>${num(p.composition.bmr_estimate)} kcal</strong></div>
+        </div>` : ''}
       </div>
 
       <div class="settings-sub">
@@ -346,8 +359,8 @@ export async function render(page, ctx) {
           <span class="stat-icon">${icon('user', 17)}</span>
         </div>
         <div class="list-rows">
-          <div class="list-row"><span class="list-row-icon">${icon('user', 16)}</span><div class="list-row-body"><strong>${escapeHtml(acct.name || u.name || 'Athlete')}</strong><small>${escapeHtml(acct.email || u.email || '')}</small></div><span class="badge ${acct.is_demo ? 'warn' : 'ok'}">${acct.is_demo ? 'Sample preview' : 'Personal account'}</span></div>
-          <div class="list-row"><span class="list-row-icon">${icon('shield', 16)}</span><div class="list-row-body"><strong>Authentication</strong><small>${escapeHtml(acct.auth_provider === 'google' ? 'Google account' : acct.auth_provider === 'demo' ? 'Preview workspace session' : 'Email & password')}</small></div><span class="badge neutral">${escapeHtml(acct.auth_provider || 'password')}</span></div>
+          <div class="list-row"><span class="list-row-icon">${icon('user', 16)}</span><div class="list-row-body"><strong>${escapeHtml(acct.name || u.name || 'Athlete')}</strong><small>${escapeHtml(acct.email || u.email || '')}</small></div><span class="badge ok">Personal account</span></div>
+          <div class="list-row"><span class="list-row-icon">${icon('shield', 16)}</span><div class="list-row-body"><strong>Authentication</strong><small>${escapeHtml(acct.auth_provider === 'google' ? 'Google account' : 'Email & password')}</small></div><span class="badge neutral">${escapeHtml(acct.auth_provider || 'password')}</span></div>
           <div class="list-row"><span class="list-row-icon">${icon('calendar', 16)}</span><div class="list-row-body"><strong>Member since</strong><small>${escapeHtml(acct.member_since || (acct.created_at ? fmtDate(acct.created_at.slice(0, 10), { day: 'numeric', month: 'long', year: 'numeric' }) : '\u2014'))}</small></div></div>
         </div>
         <div class="form-actions" style="margin-top:.9rem">
@@ -418,21 +431,6 @@ export async function render(page, ctx) {
       </div>
     </div>`;
     bind();
-    if (s.tab === 'profile') mountWeightChart();
-  }
-
-  function mountWeightChart() {
-    const el = root.querySelector('#weight-history-chart');
-    const items = s.weights?.items || [];
-    if (!el || !items.length) return;
-    mountChart(el, (w) => lineChart({
-      width: w, height: 220,
-      labels: items.map((it) => fmtDate(it.date, { day: 'numeric', month: 'short' })),
-      series: [{ name: 'Weight (kg)', color: C.plum, data: items.map((it) => it.weight_kg) }],
-      target: s.profile?.target_weight_kg ?? null,
-      targetLabel: `Target ${num(s.profile?.target_weight_kg ?? 0, 1)} kg`,
-      valueFormat: (v) => num(v, 1), legend: false, dots: items.length <= 30,
-    }));
   }
 
   function bind() {
@@ -496,6 +494,7 @@ export async function render(page, ctx) {
       date_of_birth: String(fd.get('date_of_birth') || '') || null,
       gender: String(fd.get('gender') || '') || null,
       height_cm: height, current_weight_kg: Number(curKg.toFixed(2)), target_weight_kg: Number(tgtKg.toFixed(2)),
+      body_fat_pct: numField('body_fat_pct'),
       units: String(fd.get('units') || 'metric'),
       activity_level: String(fd.get('activity_level') || 'moderately_active'),
       workout_experience: String(fd.get('workout_experience') || 'beginner'),

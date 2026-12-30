@@ -8,10 +8,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.authentication.service import (
+    authenticate_user,
     build_google_auth_url,
     exchange_google_code,
     issue_token_for,
     public_user,
+    signup_user,
     upsert_google_user,
     verify_google_credential,
 )
@@ -19,7 +21,6 @@ from app.config import settings
 from app.core.database import get_db
 from app.core.exceptions import IntegrationNotConfigured, MetaFitError
 from app.core.security import COOKIE_NAME, get_current_user, verify_oauth_state
-from app.users.demo_service import create_demo_user
 from app.users.models import User
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -27,6 +28,17 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 
 class GoogleCredentialPayload(BaseModel):
     credential: str = Field(min_length=20)
+
+
+class SignupPayload(BaseModel):
+    name: str = ""
+    email: str = ""
+    password: str = ""
+
+
+class LoginPayload(BaseModel):
+    email: str = ""
+    password: str = ""
 
 
 def _set_auth_cookie(response: Response, token: str) -> None:
@@ -79,14 +91,21 @@ async def google_credential_login(payload: GoogleCredentialPayload, response: Re
     return {"access_token": token, "token_type": "bearer", "user": public_user(user)}
 
 
-@router.post("/demo")
-def demo_login(response: Response, db: Session = Depends(get_db)):
-    if not settings.allow_demo_workspace:
-        raise MetaFitError(403, "demo_disabled", "The sample preview workspace is disabled on this deployment.")
-    user = create_demo_user(db)
+@router.post("/signup")
+def signup(payload: SignupPayload, response: Response, db: Session = Depends(get_db)):
+    """Create a real email + password account. The user completes onboarding next."""
+    user = signup_user(db, payload.name, payload.email, payload.password)
     token = issue_token_for(user)
     _set_auth_cookie(response, token)
-    return {"access_token": token, "token_type": "bearer", "user": public_user(user), "preview": True}
+    return {"access_token": token, "token_type": "bearer", "user": public_user(user)}
+
+
+@router.post("/login")
+def login(payload: LoginPayload, response: Response, db: Session = Depends(get_db)):
+    user = authenticate_user(db, payload.email, payload.password)
+    token = issue_token_for(user)
+    _set_auth_cookie(response, token)
+    return {"access_token": token, "token_type": "bearer", "user": public_user(user)}
 
 
 @router.get("/me")

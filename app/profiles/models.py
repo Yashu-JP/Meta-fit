@@ -21,6 +21,7 @@ class Profile(Base):
     height_cm = Column(Float, nullable=True)
     current_weight_kg = Column(Float, nullable=True)
     target_weight_kg = Column(Float, nullable=True)
+    body_fat_pct = Column(Float, nullable=True)
     units = Column(String(16), nullable=False, default="metric")
 
     calorie_intake = Column(Float, nullable=True)

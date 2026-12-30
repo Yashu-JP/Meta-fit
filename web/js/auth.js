@@ -3,6 +3,19 @@ import {
   state, api, loadConfig, applySession, navigate, toast, openModal, setBusy, setFieldError, clearFormErrors, escapeHtml,
   avatarHtml, initialsOf, todayISO, clamp, fromDisplayWeight, toDisplayWeight, weightUnit, refreshProfile, getToken, setToken, rerender,
 } from './app.js';
+
+function passwordStrength(value) {
+  const v = String(value || '');
+  let score = 0;
+  if (v.length >= 8) score += 1;
+  if (v.length >= 12) score += 1;
+  if (/[A-Z]/.test(v) && /[a-z]/.test(v)) score += 1;
+  if (/\d/.test(v)) score += 1;
+  if (/[^A-Za-z0-9]/.test(v)) score += 1;
+  if (score <= 2) return ['Weak', 'weak'];
+  if (score <= 3) return ['Fair', 'fair'];
+  return ['Strong', 'strong'];
+}
 import { icon, logoSvg } from './icons.js';
 
 // ---------------------------------------------------------------------------
@@ -17,7 +30,7 @@ const LEGAL = {
       <h4>What we store</h4><ul><li>Account details (name, email, avatar) from Google sign-in or your onboarding form.</li><li>Profile details you enter: age, height, weight, goal, targets and preferences.</li><li>Records you create: meals, water, weigh-ins, workouts and activity sessions/routes.</li><li>A session cookie or local token to keep you signed in.</li></ul>
       <h4>How it is used</h4><ul><li>To calculate your dashboard, targets, charts and coaching observations.</li><li>If a server-side AI provider key is configured, de-identified summaries or meal photos may be sent to that provider to refine text or estimate a photographed meal. Otherwise, everything runs deterministically on this server.</li><li>Google Maps is only loaded if a Maps browser key is configured; otherwise an illustrative vector map is drawn locally.</li></ul>
       <h4>What we never do</h4><ul><li>We do not sell your data or use it for advertising.</li><li>We do not invent measurements, heart-rate readings, sleep data or medical results.</li></ul>
-      <h4>Your controls</h4><p>Export a full JSON copy of your records or permanently delete your account from Profile &amp; Settings. Sample preview workspaces are temporary, clearly labelled synthetic records.</p>
+      <h4>Your controls</h4><p>Export a full JSON copy of your records or permanently delete your account from Profile &amp; Settings. Passwords are stored only as salted PBKDF2 hashes and are never shown in plain text.</p>
       <p class="legal-note">This is a product template written for this project; have it reviewed for your jurisdiction before a public commercial launch.</p></div>`,
   },
   terms: {
@@ -26,7 +39,7 @@ const LEGAL = {
       <p><strong>Last updated:</strong> December 2026</p>
       <h4>Coaching, not medical care</h4><p>Meta-fit provides general fitness and nutrition coaching observations. It is not a medical device and does not diagnose, treat or cure any condition. Speak with a qualified professional before changing your diet, supplements or training, especially with a health condition, pregnancy or injury.</p>
       <h4>Estimates are labelled</h4><p>Food analysis, calorie burn, workout volume, recovery indications and forecasts are estimates derived from reference tables and your logs. Review meal portions before saving them and treat every number as guidance, not certainty.</p>
-      <h4>Sample preview workspaces</h4><p>Preview workspaces are temporary accounts populated with synthetic records so you can explore features. They do not describe a real person and may be replaced at any time.</p>
+      <h4>Your account</h4><p>You are responsible for the accuracy of the information you enter and for keeping your password confidential. You can export or delete your data at any time.</p>
       <h4>Acceptable use</h4><p>Do not use Meta-fit to provide medical advice to others or upload unlawful content. Keep your account credentials secure.</p>
       <p class="legal-note">This is a product template written for this project; have it reviewed for your jurisdiction before a public commercial launch.</p></div>`,
   },
@@ -43,6 +56,8 @@ function openLegal(kind) {
 export async function renderLogin(page) {
   const cfg = state.config || await loadConfig();
   const googleReady = Boolean(cfg?.google_oauth_configured);
+  let mode = "login";
+
   page.innerHTML = `<div class="login-screen">
     <section class="login-visual" aria-label="Meta-fit introduction">
       <div class="login-brandline"><span class="login-logo">${logoSvg(40)}</span><span class="login-brandname">Meta-fit</span></div>
@@ -63,25 +78,37 @@ export async function renderLogin(page) {
         <p class="login-copy">Welcome to the next generation of personal fitness intelligence.</p>
       </div>
       <ul class="login-pillars">
-        <li>${icon('apple', 18)}<div><strong>Nutrition intelligence</strong><span>Analyse meals, macros and micronutrients.</span></div></li>
-        <li>${icon('body', 18)}<div><strong>3D anatomy &amp; training</strong><span>Explore 25 muscles and plan smarter sessions.</span></div></li>
-        <li>${icon('route', 18)}<div><strong>Movement &amp; endurance</strong><span>Track steps, walks and running routes.</span></div></li>
-        <li>${icon('insights', 18)}<div><strong>One clear briefing</strong><span>Observations grounded in your own logs.</span></div></li>
+        <li>${icon('apple', 18)}<div><strong>Nutrition intelligence</strong><span>Scan meals live and see calories, macros and micronutrients.</span></div></li>
+        <li>${icon('body', 18)}<div><strong>Realistic anatomy &amp; training</strong><span>Explore 25 muscles across male and female figures.</span></div></li>
+        <li>${icon('route', 18)}<div><strong>Map step tracker</strong><span>Count live steps and distance on a map as you walk.</span></div></li>
+        <li>${icon('insights', 18)}<div><strong>One clear briefing</strong><span>Exact numbers grounded in your own logs.</span></div></li>
       </ul>
-      <div class="login-footnote">Built for real data — not guesses. Sample previews are clearly labelled.</div>
+      <div class="login-footnote">Built for real data — not guesses. Every estimate is clearly labelled.</div>
     </section>
 
     <section class="login-panel">
-      <div class="login-card">
+      <div class="login-card" id="login-card">
         <div class="login-card-top"><span class="chip chip-sage">${icon('shield', 13)} Private by design</span><span class="login-version">v${escapeHtml(cfg?.version || '1.0.0')}</span></div>
-        <h2>Step into your intelligence.</h2>
-        <p class="login-sub">Sign in to turn daily nutrition, training and movement into one clear picture.</p>
+        <h2 id="auth-title">Welcome back.</h2>
+        <p class="login-sub" id="auth-sub">Sign in with your email and password to continue to your workspace.</p>
         <div class="login-alert" id="login-alert" role="alert" hidden></div>
-        <button class="btn btn-google btn-lg btn-block" id="google-btn" type="button">${icon('google', 22)}<span>Continue with Google</span></button>
+        <div class="auth-tabs" role="tablist" aria-label="Account access">
+          <button type="button" class="auth-tab active" role="tab" aria-selected="true" data-auth-tab="login">Sign in</button>
+          <button type="button" class="auth-tab" role="tab" aria-selected="false" data-auth-tab="signup">Create account</button>
+        </div>
+        <form id="auth-form" class="auth-form" novalidate>
+          <label class="field" id="auth-name-field" hidden><span class="field-label">Full name</span><input class="input" name="name" type="text" autocomplete="name" placeholder="e.g. Aarav Sen" maxlength="120"><span class="field-error" data-error-for="name" hidden></span></label>
+          <label class="field"><span class="field-label">Email address</span><input class="input" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><span class="field-error" data-error-for="email" hidden></span></label>
+          <label class="field"><span class="field-label">Password</span>
+            <span class="auth-password-wrap"><input class="input" name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" minlength="8" maxlength="128" required><button type="button" class="auth-eye" data-toggle-password aria-label="Show password">${icon('eye', 17)}</button></span>
+            <span class="field-error" data-error-for="password" hidden></span>
+          </label>
+          <div class="auth-strength" id="auth-strength" hidden><span class="auth-strength-bar"><i></i></span><small>Use 8+ characters with a mix of letters and numbers.</small></div>
+          <button class="btn btn-primary btn-lg btn-block" id="auth-submit" type="submit">${icon('login', 18)}<span>Sign in</span></button>
+        </form>
+        <div class="auth-divider" id="auth-divider" ${googleReady ? "" : "hidden"}><span>or continue with</span></div>
+        <button class="btn btn-google btn-block" id="google-btn" type="button" ${googleReady ? "" : "hidden"}>${icon('google', 20)}<span>Continue with Google</span></button>
         <div class="login-config-note" id="google-note" hidden></div>
-        <div class="login-or"><span>or explore first</span></div>
-        <button class="btn btn-soft btn-lg btn-block" id="demo-btn" type="button">${icon('sparkles', 19)}<span>Explore sample preview</span></button>
-        <p class="login-demo-note">${icon('info', 14)}<span>Opens a temporary workspace with clearly-labelled synthetic records. No real health data needed.</span></p>
         <div class="login-trust">
           <div><span class="lt-icon">${icon('checkCircle', 17)}</span><div><strong>Real measurements only</strong><span>Every estimate is labelled — nothing is invented.</span></div></div>
           <div><span class="lt-icon">${icon('shield', 17)}</span><div><strong>Your data stays yours</strong><span>Export or permanently delete it anytime.</span></div></div>
@@ -93,45 +120,113 @@ export async function renderLogin(page) {
 
   const alertBox = page.querySelector('#login-alert');
   const showAlert = (msg, tone = 'error') => { alertBox.hidden = false; alertBox.className = `login-alert ${tone}`; alertBox.innerHTML = `${icon(tone === 'info' ? 'info' : 'alert', 18)}<div>${msg}</div>`; };
+  const form = page.querySelector('#auth-form');
+  const nameField = page.querySelector('#auth-name-field');
+  const title = page.querySelector('#auth-title');
+  const sub = page.querySelector('#auth-sub');
+  const submit = page.querySelector('#auth-submit');
+  const passwordInput = form.querySelector('input[name="password"]');
+  const strength = page.querySelector('#auth-strength');
+  const strengthBar = strength.querySelector('i');
+  const strengthText = strength.querySelector('small');
   const googleBtn = page.querySelector('#google-btn');
-  const demoBtn = page.querySelector('#demo-btn');
+  const googleDivider = page.querySelector('#auth-divider');
   const note = page.querySelector('#google-note');
 
-  googleBtn.addEventListener('click', async () => {
+  const clearErrors = () => {
+    alertBox.hidden = true;
+    form.querySelectorAll('[data-error-for]').forEach((el) => { el.hidden = true; el.textContent = ''; });
+    form.querySelectorAll('.input').forEach((el) => el.classList.remove('invalid'));
+  };
+  const setError = (fieldName, message) => {
+    const input = form.querySelector(`[name="${fieldName}"]`);
+    const err = form.querySelector(`[data-error-for="${fieldName}"]`);
+    if (input) input.classList.add('invalid');
+    if (err) { err.textContent = message; err.hidden = false; }
+  };
+
+  function setMode(next) {
+    mode = next === "signup" ? "signup" : "login";
+    clearErrors();
+    page.querySelectorAll("[data-auth-tab]").forEach((tab) => {
+      const active = tab.dataset.authTab === mode;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    nameField.hidden = mode !== "signup";
+    strength.hidden = mode !== "signup";
+    title.textContent = mode === "signup" ? "Create your account." : "Welcome back.";
+    sub.textContent = mode === "signup" ? "Start with a real account. We will build your personal plan in the next step." : "Sign in with your email and password to continue to your workspace.";
+    passwordInput.setAttribute("autocomplete", mode === "signup" ? "new-password" : "current-password");
+    passwordInput.placeholder = mode === "signup" ? "Create a password (8+ characters)" : "Your password";
+    submit.innerHTML = `${icon(mode === "signup" ? "plus" : "arrowRight", 18)}<span>${mode === "signup" ? "Create account" : "Sign in"}</span>`;
+    googleDivider.hidden = !googleReady;
+    googleBtn.hidden = !googleReady;
+    const activeTab = page.querySelector(`[data-auth-tab="${mode}"]`);
+    activeTab?.focus({ preventScroll: true });
+  }
+
+  page.querySelectorAll("[data-auth-tab]").forEach((tab) => tab.addEventListener("click", () => setMode(tab.dataset.authTab)));
+
+  form.querySelector("[data-toggle-password]")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget;
+    const show = passwordInput.type === "password";
+    passwordInput.type = show ? "text" : "password";
+    btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    btn.classList.toggle("showing", show);
+  });
+
+  passwordInput.addEventListener("input", () => {
+    if (mode !== "signup") return;
+    const v = passwordInput.value;
+    if (!v) { strengthBar.className = ""; strengthBar.style.width = "0%"; strengthText.textContent = "Use 8+ characters with a mix of letters and numbers."; return; }
+    const [label, key] = passwordStrength(v);
+    strengthBar.className = key;
+    strengthBar.style.width = `${Math.min(100, 22 + v.length * 6)}%`;
+    strengthText.textContent = `${label} password — ${key === "weak" ? "try 8+ characters with a mix of letters and numbers." : key === "fair" ? "add a number or symbol to strengthen it." : "good to go."}`;
+  });
+
+  submit.addEventListener("click", async () => {
+    clearErrors();
+    const fd = new FormData(form);
+    const name = String(fd.get("name") || "").trim();
+    const email = String(fd.get("email") || "").trim();
+    const password = String(fd.get("password") || "");
+    let ok = true;
+    if (mode === "signup" && name.length < 2) { setError("name", "Enter your full name (at least 2 characters)."); ok = false; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setError("email", "Enter a valid email address."); ok = false; }
+    if (password.length < 8) { setError("password", "Use a password with at least 8 characters."); ok = false; }
+    if (!ok) return;
+    setBusy(submit, true, mode === "signup" ? "Creating your account…" : "Signing in…");
+    try {
+      const data = await api(mode === "signup" ? "/auth/signup" : "/auth/login", { method: "POST", auth: false, body: { name, email, password } });
+      applySession(data);
+      toast(mode === "signup" ? "Account created. Let us set up your plan." : `Welcome back${data?.user?.name ? `, ${String(data.user.name).split(" ")[0]}` : ""}.`, "success");
+      navigate(data?.user?.onboarding_complete ? "#/app/home" : "#/onboarding");
+    } catch (e) {
+      setBusy(submit, false);
+      if (e?.fields) Object.entries(e.fields).forEach(([k, v]) => setError(k, String(v)));
+      showAlert(escapeHtml(e?.message || (mode === "signup" ? "We could not create your account. Please try again." : "We could not sign you in. Please try again.")));
+    }
+  });
+
+  googleBtn.addEventListener("click", async () => {
     note.hidden = true; alertBox.hidden = true;
     const config = state.config || await loadConfig();
-    if (!config?.google_oauth_configured) {
-      googleBtn.classList.add('needs-setup');
-      note.hidden = false;
-      note.innerHTML = `<strong>${icon('cpu', 15)} Google OAuth is integrated, but this server has no credentials yet.</strong><p>Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> (plus <code>GOOGLE_REDIRECT_URI</code>) to your server environment, then restart. Meta-fit will never simulate a Google sign-in.</p>`;
-      return;
-    }
-    setBusy(googleBtn, true, 'Connecting to Google…');
+    if (!config?.google_oauth_configured) return;
+    setBusy(googleBtn, true, "Connecting to Google…");
     try {
-      const res = await api('/auth/google/url', { auth: false });
-      if (!res?.url) throw new Error('Google sign-in URL was not returned.');
+      const res = await api("/auth/google/url", { auth: false });
+      if (!res?.url) throw new Error("Google sign-in URL was not returned.");
       window.location.href = res.url;
     } catch (e) {
-      setBusy(googleBtn, false); showAlert(escapeHtml(e.message || 'Google sign-in is unavailable right now.'));
+      setBusy(googleBtn, false); showAlert(escapeHtml(e.message || "Google sign-in is unavailable right now."));
     }
   });
 
-  demoBtn.addEventListener('click', async () => {
-    alertBox.hidden = true;
-    setBusy(demoBtn, true, 'Preparing your sample workspace…');
-    try {
-      const data = await api('/auth/demo', { method: 'POST', auth: false });
-      applySession(data);
-      toast('Sample preview workspace ready. Every record is synthetic.', 'success', 'Welcome');
-      navigate('#/app/home');
-    } catch (e) {
-      setBusy(demoBtn, false);
-      showAlert(escapeHtml(e.message || 'Sample preview is unavailable right now.'));
-    }
-  });
-
-  page.querySelectorAll('[data-legal]').forEach((b) => b.addEventListener('click', () => openLegal(b.dataset.legal)));
+  page.querySelectorAll("[data-legal]").forEach((b) => b.addEventListener("click", () => openLegal(b.dataset.legal)));
   if (getToken() && !state.user) setToken(null);
+  setMode("login");
   return () => {};
 }
 

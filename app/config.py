@@ -39,7 +39,8 @@ class Settings(BaseSettings):
     garmin_client_secret: str = ""
 
     max_upload_mb: int = 8
-    allow_demo_workspace: bool = True
+    # Kept only so older .env files that still define ALLOW_DEMO_WORKSPACE=false keep loading.
+    allow_demo_workspace: bool = False
 
     @property
     def data_dir(self) -> Path:

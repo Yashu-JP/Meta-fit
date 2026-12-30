@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -80,18 +79,14 @@ def _validate_meal_type(value: str) -> str:
     return normalize_meal_type(value)
 
 
-def _save_meal_image(raw: bytes, content_type: str) -> str:
+def _validate_frame(raw: bytes, content_type: str) -> None:
+    """Validate a live camera frame. Frames are analysed in memory and never stored."""
     if content_type not in ALLOWED_IMAGE_TYPES:
-        raise MetaFitError(415, "unsupported_media", "Upload a JPG, PNG, WEBP, GIF or HEIC image.")
+        raise MetaFitError(415, "unsupported_media", "Camera frames must be JPG, PNG or WEBP images.")
     if len(raw) > settings.max_upload_mb * 1024 * 1024:
         raise MetaFitError(413, "file_too_large", f"Image must be smaller than {settings.max_upload_mb} MB.")
     if not raw:
-        raise ValidationError("The uploaded image is empty.")
-    folder = settings.upload_dir / "meals"
-    folder.mkdir(parents=True, exist_ok=True)
-    filename = f"meal-{uuid.uuid4().hex}.{ALLOWED_IMAGE_TYPES[content_type]}"
-    (folder / filename).write_bytes(raw)
-    return f"/uploads/meals/{filename}"
+        raise ValidationError("The captured frame is empty.")
 
 
 @router.get("/day")
@@ -164,26 +159,28 @@ def foods(q: str | None = None):
 
 @router.post("/scan")
 async def scan_food(file: UploadFile = File(...), hint: str | None = Form(default=None), user: User = Depends(get_current_user)):
+    """Analyse a live camera frame in memory. The frame is discarded right after analysis."""
     raw = await file.read()
-    image_url = _save_meal_image(raw, (file.content_type or "").lower())
-    vision = await analyze_food_image(raw, (file.content_type or "image/jpeg"), hint)
+    content_type = (file.content_type or "").lower()
+    _validate_frame(raw, content_type)
+    vision = await analyze_food_image(raw, content_type or "image/jpeg", hint)
     if not vision or not vision.get("food_name"):
         return {
             "status": "needs_confirmation",
             "provider_configured": bool(vision),
-            "image_url": image_url,
-            "message": "Vision analysis is not available on this server yet. Confirm or enter the food name and weight below to run a transparent database estimate.",
+            "image_url": None,
+            "message": "The live food recogniser could not identify this frame. Hold steady, add a short hint, or enter the food name and weight for a transparent reference estimate.",
             "suggestions": popular_foods(4),
         }
     meal_type = _validate_meal_type(vision.get("meal_type") or "lunch")
     name = str(vision["food_name"])[:160]
     weight = float(vision.get("weight_g") or 150)
     result = analyze_food(name, weight, 1.0, meal_type)
-    result["image_url"] = image_url
+    result["image_url"] = None
     result["source"] = "vision_estimate"
     result["confidence"] = round(min(float(vision.get("confidence") or result["confidence"]), 0.9), 2)
     result["confidence_label"] = "High" if result["confidence"] >= 0.8 else "Moderate" if result["confidence"] >= 0.55 else "Low"
-    result["estimate_note"] = f"Photo estimate by {vision.get('provider', 'AI vision')} — confirm the portion before saving. " + result["estimate_note"]
+    result["estimate_note"] = f"Live camera estimate by {vision.get('provider', 'AI vision')} — confirm the portion before saving. " + result["estimate_note"]
     if vision.get("notes"):
         result["notes"] = vision["notes"]
-    return {"status": "analyzed", "provider_configured": True, "image_url": image_url, "analysis": result}
+    return {"status": "analyzed", "provider_configured": True, "image_url": None, "analysis": result}

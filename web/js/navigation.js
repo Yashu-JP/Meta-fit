@@ -54,7 +54,6 @@ function shellMarkup(user, pageKey) {
   const collapsed = sidebarCollapsed();
   const side = SIDE_GROUPS.map((g) => `<div class="side-group"><span class="side-label">${g.label}</span>${g.items.map((it) => `<a class="side-link" href="${it.href}" data-nav="${it.key}" title="${it.label}">${icon(it.icon, 20)}<span class="side-link-text">${it.label}</span></a>`).join('')}</div>`).join('');
   const bottom = BOTTOM_ITEMS.map((it) => `<a class="bnav-link" href="${it.href}" data-nav="${it.key}">${icon(it.icon, 20)}<span>${it.label}</span></a>`).join('');
-  const demo = Boolean(user?.is_demo);
   return `<div class="app-shell ${collapsed ? 'sidebar-collapsed' : ''}" id="app-shell">
     <a class="skip-link" href="#page">Skip to main content</a>
     <aside class="sidebar" id="sidebar" aria-label="Primary">
@@ -67,11 +66,11 @@ function shellMarkup(user, pageKey) {
       </div>
       <nav class="side-nav" aria-label="Modules">${side}</nav>
       <div class="sidebar-foot">
-        <div class="side-card ${demo ? 'is-demo' : ''}">
-          <span class="side-card-icon">${icon(demo ? 'sparkles' : 'shield', 17)}</span>
+        <div class="side-card">
+          <span class="side-card-icon">${icon('shield', 17)}</span>
           <div class="side-card-text">
-            <strong>${demo ? 'Sample preview workspace' : 'Private by design'}</strong>
-            <span>${demo ? 'Synthetic records for exploring Meta-fit. Not your real data.' : 'Your logs stay on this deployment. Estimates are always labelled.'}</span>
+            <strong>Private by design</strong>
+            <span>Your logs stay on this deployment. Estimates are always labelled.</span>
           </div>
         </div>
         <button class="side-user" id="side-profile" type="button" aria-label="Account menu">
@@ -89,7 +88,6 @@ function shellMarkup(user, pageKey) {
           <div class="topbar-title"><span class="eyebrow" id="topbar-eyebrow">Meta-fit Intelligence</span><h1 id="topbar-page">Home</h1></div>
         </div>
         <div class="topbar-right">
-          ${demo ? `<span class="demo-chip" title="This workspace contains synthetic sample records">${icon('sparkles', 13)} Sample preview</span>` : ''}
           <span class="topbar-date">${icon('calendar', 15)}<span id="topbar-date"></span></span>
           <button class="icon-btn topbar-bell" id="notif-btn" type="button" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">${icon('bell', 20)}<span class="notif-count" id="notif-count" hidden></span></button>
           <button class="btn btn-ai btn-sm" id="ai-btn" type="button">${icon('sparkles', 16)}<span>Ask Meta-fit AI</span></button>
@@ -117,7 +115,7 @@ function setActiveNav(pageKey) {
 function renderProfilePanel() {
   const u = state.user || {};
   return `<div class="panel-head">${avatarHtml(u, 44)}<div><strong>${escapeHtml(u.name || 'Athlete')}</strong><span>${escapeHtml(u.email || '')}</span></div></div>
-    <div class="panel-meta"><span class="chip ${u.is_demo ? 'chip-apricot' : 'chip-sage'}">${u.is_demo ? 'Sample preview account' : u.auth_provider === 'google' ? 'Google account' : 'Meta-fit account'}</span></div>
+    <div class="panel-meta"><span class="chip chip-sage">${u.auth_provider === 'google' ? 'Google account' : 'Email & password account'}</span></div>
     <div class="panel-list">
       <a href="#/app/settings" class="panel-item">${icon('user', 17)} Profile & settings</a>
       <a href="#/app/analytics" class="panel-item">${icon('chart', 17)} Analytics & reports</a>
@@ -132,7 +130,7 @@ function renderNotifPanel() {
   const list = items.length ? items : [{ id: 'none', title: 'Nothing new', text: 'Observations appear as your data changes.', route: '#/app/insights', tone: 'info' }];
   return `<div class="panel-head-row"><strong>Notifications</strong><span class="panel-count">${items.length}</span></div>
     <div class="notif-list">${list.map((n) => `<a class="notif-item tone-${n.tone || 'info'}" href="${n.route || '#/app/home'}"><span class="notif-dot tone-${n.tone || 'info'}"></span><div><strong>${escapeHtml(n.title)}</strong><p>${escapeHtml(n.text)}</p></div>${icon('chevronRight', 15)}</a>`).join('')}</div>
-    <div class="panel-foot"><span>${state.user?.is_demo ? 'Sample preview data' : 'Based on your logged records'}</span><a href="#/app/insights">Open intelligence ${icon('arrowRight', 13)}</a></div>`;
+    <div class="panel-foot"><span>Based on your logged records</span><a href="#/app/insights">Open intelligence ${icon('arrowRight', 13)}</a></div>`;
 }
 
 async function toggleNotifications() {
@@ -204,7 +202,7 @@ function fillTopbar(pageTitle) {
   const u = state.user;
   const pg = document.getElementById('topbar-page'); if (pg) pg.textContent = pageTitle;
   const eyebrow = document.getElementById('topbar-eyebrow');
-  if (eyebrow) eyebrow.textContent = greeting('').replace(',', '') + ' · ' + (u?.is_demo ? 'Sample preview' : 'Your intelligence hub');
+  if (eyebrow) eyebrow.textContent = greeting('').replace(',', '') + ' · Your intelligence hub';
   const date = document.getElementById('topbar-date');
   if (date) date.textContent = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   renderNotifCount();

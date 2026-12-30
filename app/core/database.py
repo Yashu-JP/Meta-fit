@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -49,3 +49,24 @@ def init_db() -> None:
     from app.workouts import models as _workouts  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_columns()
+
+
+# Lightweight additive migrations for existing SQLite databases (create_all never alters tables).
+_ADDITIVE_COLUMNS: dict[str, list[tuple[str, str]]] = {
+    "users": [("password_hash", "VARCHAR(255)")],
+    "profiles": [("body_fat_pct", "FLOAT")],
+}
+
+
+def _ensure_columns() -> None:
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        for table, columns in _ADDITIVE_COLUMNS.items():
+            if table not in existing_tables:
+                continue
+            present = {col["name"] for col in inspector.get_columns(table)}
+            for name, ddl_type in columns:
+                if name not in present:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl_type}"))

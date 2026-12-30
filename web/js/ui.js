@@ -10,11 +10,6 @@ export function errorHtml(message, retry = true) {
   return `<div class="page-error card"><span class="page-error-icon">${icon('alert', 26)}</span><h2>Something went wrong</h2><p>${escapeHtml(message || 'We could not load this view.')}</p>${retry ? `<button class="btn btn-primary" type="button" data-retry>${icon('refresh', 17)} Try again</button>` : ''}</div>`;
 }
 
-export function demoBannerHtml() {
-  if (!state.user?.is_demo) return '';
-  return `<div class="demo-banner">${icon('sparkles', 16)}<span><strong>Sample preview workspace.</strong> These are synthetic records for exploring Meta-fit, not your real health data.</span><a href="#/app/settings">Account settings</a></div>`;
-}
-
 export function debounce(fn, wait = 220) {
   let timer = 0;
   const wrapped = (...args) => {
