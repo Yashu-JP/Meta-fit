@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     google_maps_api_key: str = ""
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
     grok_api_key: str = ""
     grok_model: str = "grok-3-mini"
 

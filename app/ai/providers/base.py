@@ -69,7 +69,8 @@ class GeminiProvider(TextProvider, VisionProvider):
             body["system_instruction"] = {"parts": [{"text": system}]}
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(self.endpoint, params={"key": self.api_key}, json=body)
+                # Send the key as a header so it never appears in request URLs or access logs.
+                response = await client.post(self.endpoint, headers={"x-goog-api-key": self.api_key}, json=body)
                 response.raise_for_status()
                 data = response.json()
             candidates = data.get("candidates") or []

@@ -328,6 +328,7 @@
 .settings-tab .icon { flex: 0 0 auto; }
 .settings-panel { display: flex; flex-direction: column; gap: 1.05rem; }
 .profile-card { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; padding: 1.1rem 1.2rem; border-radius: 24px; background: linear-gradient(140deg, rgba(94, 74, 101, .95), rgba(75, 61, 84, .95)); color: #F8F1EA; }
+.profile-avatar-wrap { flex: 0 0 auto; display: inline-flex; position: relative; }
 .profile-card .avatar { width: 74px !important; height: 74px !important; font-size: 1.5rem !important; border-width: 3px; box-shadow: 0 14px 30px -14px rgba(0, 0, 0, .6); }
 .profile-card-text { flex: 1 1 200px; min-width: 0; }
 .profile-card-text h3 { color: #FFFBF6; font-size: 1.35rem; font-weight: 580; }

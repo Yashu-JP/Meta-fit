@@ -49,8 +49,6 @@ function currentSuggestions() {
   if (s && s.length) return s;
   const fromObs = lastObservations?.suggested_questions;
   if (Array.isArray(fromObs) && fromObs.length) return fromObs;
-  const fromState = state.notifications;
-  void fromState;
   return FALLBACK_QUESTIONS;
 }
 

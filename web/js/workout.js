@@ -261,7 +261,7 @@ export async function render(page, ctx) {
       if (!el || !pts.length) return;
       mountChart(el, (w) => lineChart({
         width: w, height: 150, labels: pts.map((p) => p.label || p.date || ''),
-        series: [{ name: 'Est. 1RM', color: C.apricotDeep, data: pts.map((p) => p.estimated_1rm ?? p.value ?? p.weight_kg ?? null) }],
+        series: [{ name: 'Est. 1RM', color: C.apricotDeep, data: pts.map((p) => p.one_rm ?? p.estimated_1rm ?? p.value ?? p.weight_kg ?? null) }],
         valueFormat: (v) => `${num(v, 0)} kg`, legend: false,
       }));
     });

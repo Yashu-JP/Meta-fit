@@ -1,212 +1,451 @@
-// Body anatomy explorer: regions, muscle list, detail panel and exercise links.
-import { api, escapeHtml } from './app.js';
+// Body anatomy: interactive 3D / SVG body map, training & recovery heat overlay,
+// hotspot callouts, muscle library and training notes. All data is API driven.
+import { api, escapeHtml, num, fmtDate } from './app.js';
 import { icon } from './icons.js';
 import { loadingHtml, errorHtml, bindRetry, emptyState, debounce } from './ui.js';
+import { mixColor, heatPalette, detailPanelHtml } from './anatomyui.js';
+import { createAnatomyViewer } from './anatomyviewer.js';
 
 export async function render(page, ctx) {
-  const s = { data: null, loading: true, error: '', region: 'all', query: '', selectedId: null, detail: null, exercises: [], detailLoading: false };
-  let root = null;
+  const s = {
+    anat: null, analytics: null, loading: true, error: '',
+    region: 'all', query: '', selectedId: null, detailTab: 'overview',
+    view: 'front', layer: 'muscles', heatMode: 'load', auto: false, hoverId: null,
+    detail: null, exercises: [], detailLoading: false, exercisesLoading: false,
+    detailCache: new Map(), exerciseCache: new Map(),
+    loadMap: new Map(), recMap: new Map(),
+    itemsById: new Map(), regionsById: new Map(),
+    disposed: false,
+  };
+  let viewer = null;
+  page.innerHTML = `<div id="anatomy-root"></div>`;
+  const root = page.querySelector('#anatomy-root');
 
-  async function load() {
-    s.loading = true; paint();
-    try {
-      s.data = await api('/anatomy/muscles');
-      s.error = '';
-      const first = s.data.items?.[0];
-      if (first && !s.selectedId) s.selectedId = first.id;
-      s.loading = false;
-      paint();
-      if (s.selectedId) await selectMuscle(s.selectedId);
-    } catch (err) {
-      s.loading = false; s.error = err.message || 'Unable to load anatomy data.'; paint();
+  const itemOf = (id) => s.itemsById.get(id) || null;
+  const regionName = (id) => s.regionsById.get(id)?.label || id;
+
+  function buildMaps() {
+    const a = s.analytics || {};
+    s.loadMap = new Map();
+    s.recMap = new Map();
+    for (const g of a.muscle_frequency || []) {
+      for (const id of g.anatomy_ids || []) {
+        const cur = s.loadMap.get(id);
+        if (!cur || (g.sets || 0) > (cur.sets || 0)) {
+          s.loadMap.set(id, { sets: g.sets || 0, percent: g.percent || 0, last_trained: g.last_trained || null, group: g.group });
+        }
+      }
+    }
+    for (const m of a.recovery?.muscles || []) {
+      for (const id of m.anatomy_ids || []) {
+        const cur = s.recMap.get(id);
+        if (!cur || (m.recovery_pct ?? 101) < (cur.recovery_pct ?? 101)) {
+          s.recMap.set(id, { recovery_pct: m.recovery_pct ?? null, status: m.status || null, last_trained: m.last_trained || null });
+        }
+      }
     }
   }
 
-  async function selectMuscle(id) {
-    s.selectedId = id; s.detailLoading = true; s.detail = null; s.exercises = [];
-    paintDetail();
-    try {
-      const [detail, exercises] = await Promise.all([
-        api(`/anatomy/muscles/${encodeURIComponent(id)}`),
-        api(`/exercises?muscle=${encodeURIComponent(id)}`).catch(() => ({ items: [] })),
-      ]);
-      if (s.selectedId !== id) return;
-      s.detail = detail;
-      s.exercises = exercises.items || [];
-    } catch (err) {
-      s.detail = { error: err.message || 'Could not load this muscle.' };
-    } finally {
-      if (s.selectedId === id) { s.detailLoading = false; paintDetail(); }
+  function heatColor(id) {
+    if (s.heatMode === 'recovery') {
+      const r = s.recMap.get(id);
+      return r && r.recovery_pct != null ? mixColor('recovery', r.recovery_pct) : mixColor('load', 0);
     }
+    const l = s.loadMap.get(id);
+    return mixColor('load', l ? l.percent : 0);
+  }
+
+  function regionView(regionId) {
+    const members = (s.anat?.items || []).filter((m) => m.region === regionId);
+    let sets = 0; let percent = 0; let last = null; let recPct = null; let recStatus = null;
+    for (const m of members) {
+      const l = s.loadMap.get(m.id);
+      if (l) {
+        if ((l.sets || 0) > sets) sets = l.sets;
+        if ((l.percent || 0) > percent) percent = l.percent;
+        if (l.last_trained && (!last || l.last_trained > last)) last = l.last_trained;
+      }
+      const r = s.recMap.get(m.id);
+      if (r && r.recovery_pct != null && (recPct == null || r.recovery_pct < recPct)) { recPct = r.recovery_pct; recStatus = r.status; }
+    }
+    const full = regionName(regionId);
+    const short = full.replace('Lower Legs', 'Calves').replace('Head & Neck', 'Neck');
+    if (s.heatMode === 'recovery') {
+      return {
+        label: short, regionName: full, hasData: recPct != null,
+        sub: recPct != null ? `${Math.round(recPct)}% recovered${recStatus ? ` \u00b7 ${recStatus}` : ''}` : 'No recent training',
+        color: recPct != null ? mixColor('recovery', recPct) : mixColor('load', 0),
+      };
+    }
+    return {
+      label: short, regionName: full, hasData: sets > 0,
+      sub: sets > 0 ? `${num(sets)} sets${last ? ` \u00b7 ${fmtDate(last, { day: 'numeric', month: 'short' })}` : ''}` : 'No sets logged',
+      color: sets > 0 ? mixColor('load', percent) : mixColor('load', 0),
+    };
   }
 
   function filteredItems() {
-    const items = s.data?.items || [];
+    const items = s.anat?.items || [];
     const q = s.query.trim().toLowerCase();
     return items.filter((m) => {
       if (s.region !== 'all' && m.region !== s.region) return false;
-      if (q && !`${m.name} ${m.short_name || ''} ${m.region_label || ''} ${m.primary_function || ''}`.toLowerCase().includes(q)) return false;
-      return true;
+      if (!q) return true;
+      return `${m.name} ${m.short_name || ''} ${m.region_label || ''} ${m.primary_function || ''} ${(m.recommended_exercises || []).join(' ')}`.toLowerCase().includes(q);
     });
   }
 
-  function bodyMapSvg(region) {
-    const regions = s.data?.regions || [];
-    const active = new Set((s.data?.items || []).filter((m) => region === 'all' || m.region === region).map((m) => m.region));
-    const highlight = (id) => (region === 'all' || region === id ? (region === id ? 'rgba(206,174,159,.9)' : 'rgba(164,146,173,.55)') : 'rgba(164,176,156,.28)');
-    return `<svg class="anatomy-figure" viewBox="0 0 220 360" role="img" aria-label="Body region map">
-      <defs><linearGradient id="anatBody" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3EDE5"/><stop offset="1" stop-color="#E5DCEF"/></linearGradient></defs>
-      <ellipse cx="110" cy="180" rx="88" ry="160" fill="rgba(164,176,156,.14)"/>
-      <circle cx="110" cy="36" r="23" fill="${highlight('head_neck')}" stroke="#FDFAF6" stroke-width="3"/>
-      <rect x="104" y="56" width="12" height="16" rx="6" fill="${highlight('head_neck')}"/>
-      <path d="M78 78 Q110 68 142 78 L158 106 Q166 142 158 170 L142 168 Q146 132 136 108 L134 150 Q156 156 160 186 L158 216 Q146 222 136 214 L134 262 Q140 300 134 322 L118 324 Q112 288 110 262 Q108 288 102 324 L86 322 Q80 300 86 262 L84 214 Q74 222 62 216 L60 186 Q64 156 86 150 L84 108 Q74 132 78 168 L62 170 Q54 142 62 106 Z" fill="url(#anatBody)" stroke="rgba(78,95,75,.22)" stroke-width="2"/>
-      <ellipse cx="92" cy="112" rx="17" ry="20" fill="${highlight('chest')}" opacity=".9"/>
-      <ellipse cx="128" cy="112" rx="17" ry="20" fill="${highlight('chest')}" opacity=".9"/>
-      <ellipse cx="70" cy="104" rx="11" ry="16" fill="${highlight('shoulders')}" opacity=".9"/>
-      <ellipse cx="150" cy="104" rx="11" ry="16" fill="${highlight('shoulders')}" opacity=".9"/>
-      <rect x="56" y="122" width="12" height="48" rx="6" fill="${highlight('arms')}" opacity=".9"/>
-      <rect x="152" y="122" width="12" height="48" rx="6" fill="${highlight('arms')}" opacity=".9"/>
-      <rect x="90" y="148" width="40" height="58" rx="14" fill="${highlight('core')}" opacity=".9"/>
-      <rect x="92" y="140" width="36" height="10" rx="5" fill="${highlight('back')}" opacity=".9"/>
-      <rect x="84" y="212" width="22" height="56" rx="10" fill="${highlight('legs')}" opacity=".9"/>
-      <rect x="114" y="212" width="22" height="56" rx="10" fill="${highlight('legs')}" opacity=".9"/>
-      <ellipse cx="96" cy="222" rx="14" ry="12" fill="${highlight('glutes')}" opacity=".85"/>
-      <ellipse cx="124" cy="222" rx="14" ry="12" fill="${highlight('glutes')}" opacity=".85"/>
-      <rect x="90" y="270" width="14" height="52" rx="7" fill="${highlight('lower_legs')}" opacity=".9"/>
-      <rect x="116" y="270" width="14" height="52" rx="7" fill="${highlight('lower_legs')}" opacity=".9"/>
-      ${regions.length ? `<text x="110" y="350" text-anchor="middle" font-size="9" fill="#7D7671">${active.size} active region${active.size === 1 ? '' : 's'}</text>` : ''}
-    </svg>`;
+  function stageStats() {
+    const a = s.analytics || {};
+    const groups = a.muscle_frequency || [];
+    const hasData = Boolean(a.has_data);
+    const hit = groups.filter((g) => (g.sets || 0) > 0).length;
+    const top = [...groups].sort((x, y) => (y.sets || 0) - (x.sets || 0))[0];
+    const summary = a.summary || {};
+    const rec = a.recovery || {};
+    const recMuscles = rec.muscles || [];
+    const recovering = recMuscles.filter((m) => m.status === 'Recovering');
+    const recVals = recMuscles.map((m) => m.recovery_pct).filter((v) => v != null);
+    const avgRec = recVals.length ? Math.round(recVals.reduce((x, y) => x + y, 0) / recVals.length) : null;
+    const untrained = (s.anat?.regions || []).filter((r) => !(s.anat?.items || []).some((m) => m.region === r.id && (s.loadMap.get(m.id)?.sets || 0) > 0));
+    return [
+      { icon: 'dumbbell', tone: 'plum', label: 'Groups trained', value: hasData ? String(hit) : '\u2014', unit: hasData ? `of ${groups.length}` : '', note: hasData ? `${num(summary.total_sessions || 0)} sessions \u00b7 ${a.range_days || 90}-day window` : 'No completed workouts in this window yet.' },
+      { icon: 'flame', tone: 'apricot', label: 'Top loaded', value: hasData && top ? top.group : '\u2014', note: hasData && top ? `${num(top.sets)} sets \u00b7 ${num(top.percent)}% of peak volume` : 'Complete a workout to see where your volume sits.' },
+      { icon: 'pulse', tone: 'sage', label: 'Recovery', value: hasData ? (rec.status || '\u2014') : '\u2014', note: hasData ? (recovering.length ? `${recovering.length} group${recovering.length === 1 ? '' : 's'} recovering${avgRec != null ? ` \u00b7 avg ${avgRec}%` : ''}` : 'No groups flagged as recovering.') : 'Recovery signals appear after training.' },
+      { icon: 'target', tone: 'rose', label: 'Coverage gap', value: hasData ? (untrained.length ? untrained.slice(0, 2).map((r) => r.short).join(', ') : 'Full coverage') : '\u2014', note: hasData ? (untrained.length ? `${untrained.length} region${untrained.length === 1 ? '' : 's'} with no logged sets` : 'Every region has logged sets.') : 'Muscles with no recent sets will be highlighted here.' },
+    ];
   }
 
-  function paint() {
-    if (!root) {
-      page.innerHTML = `<div id="anatomy-root"></div>`;
-      root = page.querySelector('#anatomy-root');
-    }
-    if (s.loading && !s.data) { root.innerHTML = loadingHtml('Loading anatomy library\u2026'); return; }
-    if (s.error && !s.data) { root.innerHTML = errorHtml(s.error); bindRetry(root, load); return; }
-    const regions = s.data?.regions || [];
-    const items = filteredItems();
-    root.innerHTML = `<div class="stack">
-      <div class="section-head">
-        <div>
-          <span class="eyebrow">Body Anatomy</span>
-          <h2>Explore muscles &amp; movement</h2>
-          <p class="muted small">Browse ${num(s.data?.total || 0)} muscles by region, review their primary function and find matching exercises.</p>
-        </div>
-        <span class="chip chip-plum">${icon('body', 14)} Educational reference</span>
-      </div>
-
-      <div class="anatomy-layout">
-        <div class="stack">
-          <section class="card anatomy-map-card">
-            <div class="anatomy-map-copy">
-              <span class="eyebrow">Region map</span>
-              <h3>${s.region === 'all' ? 'Full body' : escapeHtml(regions.find((r) => r.id === s.region)?.label || s.region)}</h3>
-              <p class="small muted">Select a region to filter the muscle list, or choose a muscle to open its training notes.</p>
-              <div class="chips-wrap">
-                <button class="chip ${s.region === 'all' ? 'chip-plum' : 'chip-ghost'}" type="button" data-region="all">All <span class="muted">${num(s.data?.total || 0)}</span></button>
-                ${regions.map((r) => `<button class="chip ${s.region === r.id ? 'chip-plum' : 'chip-ghost'}" type="button" data-region="${escapeHtml(r.id)}">${escapeHtml(r.label)} <span class="muted">${num(r.count || 0)}</span></button>`).join('')}
-              </div>
-            </div>
-            <div class="anatomy-map-art">${bodyMapSvg(s.region)}</div>
-          </section>
-
-          <section class="card">
-            <div class="card-head">
-              <div>
-                <span class="eyebrow">Muscle library</span>
-                <h3>${items.length} muscle${items.length === 1 ? '' : 's'}</h3>
-              </div>
-              <label class="field anatomy-search">
-                <span class="sr-only">Search muscles</span>
-                <input class="input" type="search" placeholder="Search muscles or function\u2026" value="${escapeHtml(s.query)}" data-search>
-              </label>
-            </div>
-            ${items.length ? `<div class="anatomy-muscle-grid">${items.map((m) => `<button class="muscle-tile ${m.id === s.selectedId ? 'active' : ''}" type="button" data-muscle="${escapeHtml(m.id)}">
-              <span class="muscle-tile-top"><span class="muscle-tile-icon">${icon('body', 18)}</span><span class="badge">${escapeHtml(m.difficulty || 'General')}</span></span>
-              <strong>${escapeHtml(m.name)}</strong>
-              <small>${escapeHtml(m.region_label || '')}</small>
-              <p>${escapeHtml(m.primary_function || '')}</p>
-            </button>`).join('')}</div>` : emptyState('No muscles match', 'Try a different region or search term.', 'search')}
-          </section>
-        </div>
-
-        <aside class="anatomy-detail" id="anatomy-detail"></aside>
-      </div>
-      ${s.data?.disclaimer ? `<div class="inline-note">${icon('info', 16)}<div>${escapeHtml(s.data.disclaimer)}</div></div>` : ''}
+  function calloutCard(t) {
+    return `<div class="anatomy-callout tone-${t.tone}">
+      <div class="ac-top"><small>${escapeHtml(t.label)}</small><span class="ac-icon">${icon(t.icon, 15)}</span></div>
+      <strong>${escapeHtml(String(t.value))}${t.unit ? `<span>${escapeHtml(t.unit)}</span>` : ''}</strong>
+      <p>${escapeHtml(t.note)}</p>
     </div>`;
-    bind();
-    paintDetail();
   }
 
-  function num(v) { return Number(v || 0).toLocaleString(); }
+  function legendHtml() {
+    return `<span>${s.heatMode === 'recovery' ? 'Needs rest' : 'Untrained'}</span><i style="background:linear-gradient(90deg, ${heatPalette(s.heatMode).join(', ')})"></i><span>${s.heatMode === 'recovery' ? 'Recovered' : 'Peak volume'}</span>`;
+  }
 
-  function paintDetail() {
-    const el = root?.querySelector('#anatomy-detail');
-    if (!el) return;
-    if (s.detailLoading) { el.innerHTML = `<div class="card">${loadingHtml('Loading muscle details\u2026')}</div>`; return; }
-    if (!s.detail) { el.innerHTML = `<div class="card">${emptyState('Choose a muscle', 'Select any muscle from the list to see its function, training volume and recovery notes.', 'body')}</div>`; return; }
-    if (s.detail.error) { el.innerHTML = `<div class="card">${errorHtml(s.detail.error, false)}</div>`; return; }
-    const d = s.detail;
-    const lib = s.exercises || [];
-    const recs = d.recommended_exercises || [];
-    el.innerHTML = `<section class="card anatomy-detail-card">
-      <div class="card-head">
-        <div>
-          <span class="eyebrow">${escapeHtml(d.region_label || '')}</span>
-          <h3>${escapeHtml(d.name)}</h3>
-          <p class="card-sub">${escapeHtml(d.location || '')}</p>
+  function stageHtml(stats, hasData) {
+    return `<section class="card anatomy-stage-card">
+      <div class="anatomy-stage-top">
+        <div class="ast-title">
+          <span class="eyebrow">3D anatomy explorer</span>
+          <h3 id="anatomy-view-title">${s.view === 'back' ? 'Posterior view' : 'Anterior view'}<span class="ast-dot">\u00b7</span><span class="muted">${s.layer === 'skeleton' ? 'Skeleton layer' : 'Muscle layer'}</span></h3>
         </div>
-        <span class="chip chip-sage">${escapeHtml(d.difficulty || 'General')}</span>
+        <div class="anatomy-toolbar">
+          <div class="segmented anatomy-seg" role="tablist" aria-label="Body view">
+            <button class="seg-btn ${s.view === 'front' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.view === 'front'}" data-view="front">${icon('user', 14)} Front</button>
+            <button class="seg-btn ${s.view === 'back' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.view === 'back'}" data-view="back">${icon('rotate', 14)} Back</button>
+          </div>
+          <button class="tool-btn ${s.layer === 'skeleton' ? 'active' : ''}" type="button" data-layer-toggle aria-pressed="${s.layer === 'skeleton'}" title="Toggle skeleton layer">${icon('layers', 15)} <span>Skeleton</span></button>
+          <button class="tool-btn ${s.auto ? 'active' : ''}" type="button" data-auto aria-pressed="${s.auto}" title="Toggle slow rotation">${icon('rotate', 15)} <span>Spin</span></button>
+          <button class="tool-btn" type="button" data-reset title="Reset view and filters">${icon('refresh', 15)} <span>Reset</span></button>
+        </div>
       </div>
-      <div class="stack-sm">
-        <div class="anatomy-fact"><span class="eyebrow">Overview</span><p>${escapeHtml(d.overview || '')}</p></div>
-        <div class="anatomy-fact"><span class="eyebrow">Primary function</span><p>${escapeHtml(d.primary_function || '')}</p></div>
-        ${(d.supporting_muscles || []).length ? `<div class="anatomy-fact"><span class="eyebrow">Supporting muscles</span><div class="chips-wrap">${d.supporting_muscles.map((m) => `<span class="chip chip-ghost">${escapeHtml(m)}</span>`).join('')}</div></div>` : ''}
-        <div class="metric-strip">
-          <div><small>Sets &amp; reps</small><strong>${escapeHtml(d.sets_reps || '\u2014')}</strong></div>
-          <div><small>Frequency</small><strong>${escapeHtml(d.training_frequency || '\u2014')}</strong></div>
+      <div class="anatomy-stage">
+        <div class="anatomy-callouts anatomy-callouts-left">${stats.slice(0, 2).map(calloutCard).join('')}</div>
+        <div class="anatomy-canvas-wrap">
+          <div class="anatomy-stage-halo" aria-hidden="true"></div>
+          <canvas id="anatomy-canvas" aria-label="Interactive 3D muscular figure. Drag to rotate, scroll to zoom, click a muscle."></canvas>
+          <div class="anatomy-fallback" id="anatomy-fallback"></div>
+          <div class="anatomy-hotspots" id="anatomy-hotspots"></div>
+          <div class="anatomy-zoom">
+            <button type="button" data-zoom="in" aria-label="Zoom in">${icon('plus', 16)}</button>
+            <button type="button" data-zoom="out" aria-label="Zoom out">${icon('minus', 16)}</button>
+          </div>
+          ${hasData ? '' : `<div class="anatomy-empty-hint">${icon('info', 14)} <span>No workouts logged in this window \u2014 log a session to light up trained muscles.</span></div>`}
         </div>
-        <div class="anatomy-fact"><span class="eyebrow">Equipment</span><div class="chips-wrap">${(d.equipment || []).map((e) => `<span class="chip chip-ghost">${escapeHtml(e)}</span>`).join('') || '<span class="muted small">Bodyweight</span>'}</div></div>
-        <div class="anatomy-fact"><span class="eyebrow">Recovery</span><p>${escapeHtml(d.recovery || '')}</p></div>
-        <div class="anatomy-fact">
-          <span class="eyebrow">Recommended exercises</span>
-          <ul class="anatomy-list">${recs.map((r) => `<li>${icon('dumbbell', 14)} ${escapeHtml(r)}</li>`).join('')}</ul>
+        <div class="anatomy-callouts anatomy-callouts-right">${stats.slice(2).map(calloutCard).join('')}</div>
+      </div>
+      <div class="anatomy-mobile-stats">${stats.map(calloutCard).join('')}</div>
+      <div class="anatomy-stage-foot">
+        <div class="row wrap gap-sm">
+          <div class="segmented anatomy-heat-seg" role="tablist" aria-label="Map overlay">
+            <button class="seg-btn ${s.heatMode === 'load' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.heatMode === 'load'}" data-heat="load">${icon('flame', 14)} Training load</button>
+            <button class="seg-btn ${s.heatMode === 'recovery' ? 'active' : ''}" type="button" role="tab" aria-selected="${s.heatMode === 'recovery'}" data-heat="recovery">${icon('pulse', 14)} Recovery</button>
+          </div>
+          <div class="anatomy-legend" aria-hidden="true">${legendHtml()}</div>
         </div>
-        ${lib.length ? `<div class="anatomy-fact">
-          <span class="eyebrow">Exercise library matches</span>
-          <div class="anatomy-exercise-list">${lib.map((ex) => `<div class="anatomy-exercise">
-            <div class="row between gap-sm"><strong>${escapeHtml(ex.name)}</strong><span class="badge">${escapeHtml(ex.difficulty || '')}</span></div>
-            <small>${escapeHtml(ex.target_muscle || '')} \u00b7 ${escapeHtml(ex.equipment || '')}</small>
-            <p>${escapeHtml(ex.description || '')}</p>
-            ${ex.cue ? `<p class="anatomy-cue">${icon('info', 13)} ${escapeHtml(ex.cue)}</p>` : ''}
-          </div>`).join('')}</div>
-        </div>` : ''}
-        ${(d.common_mistakes || []).length ? `<div class="anatomy-fact">
-          <span class="eyebrow">Common mistakes</span>
-          <ul class="anatomy-list mistake-list">${d.common_mistakes.map((m) => `<li>${icon('alert', 14)} ${escapeHtml(m)}</li>`).join('')}</ul>
-        </div>` : ''}
+        <span class="anatomy-hint" id="anatomy-hint">Drag to rotate \u00b7 scroll to zoom \u00b7 click a muscle</span>
       </div>
     </section>`;
   }
 
-  function bind() {
-    root.querySelectorAll('[data-region]').forEach((btn) => btn.addEventListener('click', () => {
-      s.region = btn.dataset.region; paint();
-    }));
-    const search = root.querySelector('[data-search]');
-    if (search) {
-      const apply = debounce((v) => { s.query = v; paint(); const el = root.querySelector('[data-search]'); if (el) { el.focus(); el.setSelectionRange(v.length, v.length); } }, 180);
-      search.addEventListener('input', () => apply(search.value));
+  function libraryHtml(items) {
+    const regions = s.anat?.regions || [];
+    const total = s.anat?.total || 0;
+    return `<aside class="card anatomy-library">
+      <div class="al-head">
+        <div><span class="eyebrow">Muscle library</span><h3>Muscles <span class="muted" id="anatomy-count">${items.length}</span></h3></div>
+        <span class="stat-icon">${icon('body', 17)}</span>
+      </div>
+      <label class="field anatomy-search">
+        <span class="sr-only">Search muscles</span>
+        <input class="input" type="search" placeholder="Search muscles or function\u2026" value="${escapeHtml(s.query)}" data-search autocomplete="off">
+      </label>
+      <div class="anatomy-region-chips" role="group" aria-label="Filter by region">
+        <button class="chip chip-filter ${s.region === 'all' ? 'chip-plum' : 'chip-ghost'}" type="button" data-region-chip="all" aria-pressed="${s.region === 'all'}">All <span>${num(total)}</span></button>
+        ${regions.map((r) => `<button class="chip chip-filter ${s.region === r.id ? 'chip-plum' : 'chip-ghost'}" type="button" data-region-chip="${escapeHtml(r.id)}" aria-pressed="${s.region === r.id}">${escapeHtml(r.label)} <span>${num(r.count || 0)}</span></button>`).join('')}
+      </div>
+      <div class="anatomy-list" id="anatomy-list" role="list" aria-label="Muscle library"></div>
+    </aside>`;
+  }
+
+  function paintList() {
+    const list = root.querySelector('#anatomy-list');
+    if (!list) return;
+    const items = filteredItems();
+    const countEl = root.querySelector('#anatomy-count');
+    if (countEl) countEl.textContent = String(items.length);
+    if (!items.length) { list.innerHTML = emptyState('No muscles match', 'Try a different region or search term.', 'search'); return; }
+    list.innerHTML = items.map((m) => {
+      const l = s.loadMap.get(m.id);
+      const r = s.recMap.get(m.id);
+      const tag = s.heatMode === 'recovery' ? (r?.recovery_pct != null ? `${num(r.recovery_pct)}%` : '\u2014') : (l?.sets ? `${num(l.sets)} sets` : '\u2014');
+      return `<button class="muscle-row ${m.id === s.selectedId ? 'active' : ''}" type="button" role="listitem" data-muscle="${escapeHtml(m.id)}">
+        <span class="muscle-row-dot" style="background:${heatColor(m.id)}"></span>
+        <span class="muscle-row-body"><strong>${escapeHtml(m.name)}</strong><small>${escapeHtml(m.region_label || '')} \u00b7 ${escapeHtml(m.difficulty || 'Reference')}</small></span>
+        <span class="muscle-row-tag">${escapeHtml(tag)}</span>
+      </button>`;
+    }).join('');
+  }
+
+  function paintDetail() {
+    const el = root.querySelector('#anatomy-detail');
+    if (!el) return;
+    el.innerHTML = detailPanelHtml({
+      item: itemOf(s.selectedId), detail: s.detail, exercises: s.exercises, tab: s.detailTab,
+      loading: s.detailLoading, exercisesLoading: s.exercisesLoading,
+      loadInfo: s.loadMap.get(s.selectedId), recInfo: s.recMap.get(s.selectedId),
+    });
+  }
+
+  function syncRegionChips() {
+    root.querySelectorAll('[data-region-chip]').forEach((b) => {
+      const on = (b.dataset.regionChip || 'all') === s.region;
+      b.classList.toggle('chip-plum', on);
+      b.classList.toggle('chip-ghost', !on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  function syncStageButtons() {
+    root.querySelectorAll('[data-view]').forEach((b) => {
+      const on = b.dataset.view === s.view;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    const layerBtn = root.querySelector('[data-layer-toggle]');
+    if (layerBtn) { layerBtn.classList.toggle('active', s.layer === 'skeleton'); layerBtn.setAttribute('aria-pressed', String(s.layer === 'skeleton')); }
+    const autoBtn = root.querySelector('[data-auto]');
+    if (autoBtn) { autoBtn.classList.toggle('active', s.auto); autoBtn.setAttribute('aria-pressed', String(s.auto)); }
+    const title = root.querySelector('#anatomy-view-title');
+    if (title) title.innerHTML = `${s.view === 'back' ? 'Posterior view' : 'Anterior view'}<span class="ast-dot">\u00b7</span><span class="muted">${s.layer === 'skeleton' ? 'Skeleton layer' : 'Muscle layer'}</span>`;
+    root.querySelectorAll('[data-heat]').forEach((b) => {
+      const on = b.dataset.heat === s.heatMode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    const legend = root.querySelector('.anatomy-legend');
+    if (legend) legend.innerHTML = legendHtml();
+  }
+
+  async function selectMuscle(id) {
+    const item = itemOf(id);
+    if (!item) return;
+    if (s.selectedId !== id) s.detailTab = 'overview';
+    s.selectedId = id;
+    if (s.region !== 'all' && item.region !== s.region) { s.region = item.region; syncRegionChips(); }
+    s.detail = s.detailCache.get(id) || null;
+    s.exercises = s.exerciseCache.get(id) || [];
+    s.detailLoading = !s.detailCache.has(id);
+    s.exercisesLoading = !s.exerciseCache.has(id);
+    paintList();
+    paintDetail();
+    viewer?.refresh();
+    if (!s.detailLoading && !s.exercisesLoading) return;
+    try {
+      const [detail, ex] = await Promise.all([
+        s.detailCache.has(id) ? Promise.resolve(s.detailCache.get(id)) : api(`/anatomy/muscles/${encodeURIComponent(id)}`),
+        s.exerciseCache.has(id) ? Promise.resolve(s.exerciseCache.get(id)) : api(`/exercises?muscle=${encodeURIComponent(id)}`).then((r) => r.items || []).catch(() => []),
+      ]);
+      s.detailCache.set(id, detail);
+      s.exerciseCache.set(id, ex);
+    } catch (err) {
+      s.detailCache.set(id, { error: err?.message || 'Could not load this muscle.' });
+      s.exerciseCache.set(id, []);
     }
-    root.querySelectorAll('[data-muscle]').forEach((btn) => btn.addEventListener('click', () => {
-      if (s.selectedId === btn.dataset.muscle) return;
-      selectMuscle(btn.dataset.muscle);
-      root.querySelectorAll('[data-muscle]').forEach((b) => b.classList.toggle('active', b.dataset.muscle === s.selectedId));
-    }));
+    if (s.disposed || s.selectedId !== id) return;
+    s.detail = s.detailCache.get(id);
+    s.exercises = s.exerciseCache.get(id) || [];
+    s.detailLoading = false;
+    s.exercisesLoading = false;
+    paintDetail();
+  }
+
+  function setRegion(regionId) {
+    s.region = regionId === 'all' || s.regionsById.has(regionId) ? regionId : 'all';
+    syncRegionChips();
+    const items = filteredItems();
+    if (items.length && !items.some((m) => m.id === s.selectedId)) {
+      selectMuscle(items[0].id);
+    } else {
+      paintList();
+      viewer?.refresh();
+    }
+  }
+
+  function hotspotRegion(regionId) {
+    const members = (s.anat?.items || []).filter((m) => m.region === regionId);
+    if (!members.length) return;
+    members.sort((a, b) => (s.loadMap.get(b.id)?.sets || 0) - (s.loadMap.get(a.id)?.sets || 0));
+    s.region = regionId;
+    syncRegionChips();
+    selectMuscle(members[0].id);
+    const detail = root.querySelector('#anatomy-detail');
+    if (detail && window.matchMedia('(max-width: 960px)').matches) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function setView(view) {
+    if ((view !== 'front' && view !== 'back') || s.view === view) return;
+    s.view = view;
+    s.auto = false;
+    syncStageButtons();
+    viewer?.viewChanged();
+  }
+
+  function setLayer(layer) {
+    s.layer = layer === 'skeleton' ? 'skeleton' : 'muscles';
+    syncStageButtons();
+    viewer?.refresh();
+  }
+
+  function setHeat(mode) {
+    if ((mode !== 'load' && mode !== 'recovery') || s.heatMode === mode) return;
+    s.heatMode = mode;
+    syncStageButtons();
+    viewer?.refresh();
+    paintList();
+    paintDetail();
+  }
+
+  function resetStage() {
+    s.view = 'front'; s.layer = 'muscles'; s.auto = false; s.region = 'all'; s.query = '';
+    const search = root.querySelector('[data-search]');
+    if (search) search.value = '';
+    syncStageButtons();
+    syncRegionChips();
+    if (viewer) viewer.reset();
+    viewer?.refresh();
+    paintList();
+  }
+
+  function onClick(e) {
+    const t = e.target.closest?.('button, [data-muscle]');
+    if (!t || !root.contains(t)) return;
+    if (t.dataset.dtab) {
+      if (s.detailTab !== t.dataset.dtab) { s.detailTab = t.dataset.dtab; paintDetail(); }
+      return;
+    }
+    if (t.dataset.view) { setView(t.dataset.view); return; }
+    if (t.matches('[data-layer-toggle]')) { setLayer(s.layer === 'skeleton' ? 'muscles' : 'skeleton'); return; }
+    if (t.matches('[data-auto]')) { s.auto = !s.auto; viewer?.setAuto(s.auto); syncStageButtons(); return; }
+    if (t.matches('[data-reset]')) { resetStage(); return; }
+    if (t.dataset.heat) { setHeat(t.dataset.heat); return; }
+    if (t.dataset.zoom) { viewer?.zoom(t.dataset.zoom === 'in' ? 0.86 : 1.16); return; }
+    if (t.dataset.regionChip) { setRegion(t.dataset.regionChip); return; }
+    if (t.dataset.muscle) { selectMuscle(t.dataset.muscle); return; }
+    if (t.matches('[data-plan]')) { ctx.navigate('#/app/workouts'); return; }
+    if (t.matches('[data-ask]')) {
+      const item = itemOf(s.selectedId);
+      const q = `How should I train ${item?.name || 'this muscle'} based on my recent workouts and recovery?`;
+      if (ctx.openAi) ctx.openAi(q);
+    }
+  }
+
+  const applySearch = debounce((value) => { s.query = value; paintList(); }, 150);
+  function onInput(e) {
+    if (e.target.matches?.('[data-search]')) applySearch(e.target.value);
+  }
+
+  function paint() {
+    if (s.disposed) return;
+    if (s.loading && !s.anat) { root.innerHTML = loadingHtml('Loading anatomy library\u2026'); return; }
+    if (s.error && !s.anat) { root.innerHTML = errorHtml(s.error); bindRetry(root, () => load()); return; }
+    if (viewer) { viewer.dispose(); viewer = null; }
+    const hasData = Boolean(s.analytics?.has_data);
+    root.innerHTML = `<div class="stack anatomy-page">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Body Anatomy</span>
+          <h2>Interactive body map</h2>
+          <p class="muted small">Rotate a 3D muscular figure, tap any muscle for training notes and watch your logged volume light up each region.</p>
+        </div>
+        <div class="row wrap gap-sm">
+          <span class="chip chip-plum">${icon('layers', 13)} 3D body map</span>
+          <span class="chip chip-ghost">${icon('body', 13)} ${num(s.anat?.total || 0)} muscles</span>
+          <span class="chip chip-ghost">${icon('target', 13)} ${(s.anat?.regions || []).length} regions</span>
+        </div>
+      </div>
+      ${stageHtml(stageStats(), hasData)}
+      <div class="anatomy-workspace">
+        ${libraryHtml(filteredItems())}
+        <div class="anatomy-detail" id="anatomy-detail"></div>
+      </div>
+      ${s.anat?.disclaimer ? `<div class="inline-note">${icon('info', 16)}<div>${escapeHtml(s.anat.disclaimer)}</div></div>` : ''}
+    </div>`;
+    paintList();
+    paintDetail();
+    viewer = createAnatomyViewer({
+      root, s, heatColor, regionView, itemOf,
+      onSelectMuscle: (id) => selectMuscle(id),
+      onHotspotRegion: (regionId) => hotspotRegion(regionId),
+      onReady: (is3d) => {
+        const hint = root.querySelector('#anatomy-hint');
+        if (hint) hint.textContent = is3d ? 'Drag to rotate \u00b7 scroll to zoom \u00b7 click a muscle' : 'Tap a muscle on the map \u00b7 use Front / Back to flip the view';
+      },
+    });
+    viewer.build();
+    root.addEventListener('click', onClick);
+    root.addEventListener('input', onInput);
+  }
+
+  async function load() {
+    s.loading = true;
+    s.error = '';
+    if (!s.anat) root.innerHTML = loadingHtml('Loading anatomy library\u2026');
+    try {
+      const [anat, analytics] = await Promise.all([
+        api('/anatomy/muscles'),
+        api('/workouts/analytics?days=90').catch(() => null),
+      ]);
+      if (s.disposed) return;
+      s.anat = anat;
+      s.analytics = analytics;
+      s.itemsById = new Map((anat.items || []).map((m) => [m.id, m]));
+      s.regionsById = new Map((anat.regions || []).map((r) => [r.id, r]));
+      buildMaps();
+      if (!s.selectedId || !itemOf(s.selectedId)) s.selectedId = itemOf('pec_major') ? 'pec_major' : ((anat.items || [])[0]?.id || null);
+      s.detail = s.detailCache.get(s.selectedId) || null;
+      s.detailLoading = Boolean(s.selectedId) && !s.detailCache.has(s.selectedId);
+      s.exercisesLoading = Boolean(s.selectedId) && !s.exerciseCache.has(s.selectedId);
+      s.loading = false;
+      paint();
+      if (s.selectedId) selectMuscle(s.selectedId);
+    } catch (err) {
+      s.loading = false;
+      s.error = err?.message || 'Unable to load anatomy data.';
+      paint();
+    }
   }
 
   await load();
-  return () => {};
+  return () => {
+    s.disposed = true;
+    root.removeEventListener('click', onClick);
+    root.removeEventListener('input', onInput);
+    if (viewer) { viewer.dispose(); viewer = null; }
+  };
 }

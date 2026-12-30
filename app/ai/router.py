@@ -28,7 +28,7 @@ def status():
     provider = provider_status()
     return {
         **provider,
-        "engine": "Meta-fit rules engine" + (f" + {provider['label']} refinement" if provider["configured"] else ""),
+        "engine": "Meta-fit rules engine" + (f" + {provider['label']}" if provider["configured"] else ""),
         "capabilities": {
             "deterministic_observations": True,
             "structured_chat": True,

@@ -1,11 +1,14 @@
 /* Meta-fit service worker — network-first for app navigation and API, cache-first for static assets. */
-const VERSION = 'metafit-v1.0.0';
+const VERSION = 'metafit-v1.1.0';
 const STATIC_CACHE = `${VERSION}-static`;
 const CORE_ASSETS = [
   '/', '/index.html', '/manifest.webmanifest',
   '/css/global.css', '/css/layout.css', '/css/components.css', '/css/dashboard.css', '/css/nutrition.css',
   '/css/anatomy.css', '/css/workout.css', '/css/activity.css', '/css/pages.css',
-  '/js/app.js', '/js/icons.js', '/js/charts.js', '/js/navigation.js', '/js/auth.js',
+  '/js/app.js', '/js/icons.js', '/js/charts.js', '/js/navigation.js', '/js/auth.js', '/js/ui.js',
+  '/js/dashboard.js', '/js/nutrition.js', '/js/workout.js', '/js/activity.js', '/js/insights.js',
+  '/js/anatomy.js', '/js/anatomy3d.js', '/js/anatomyfigure.js', '/js/anatomyui.js', '/js/anatomyviewer.js',
+  '/js/analytics.js', '/js/settings.js',
   '/assets/fonts/fraunces.woff2', '/assets/fonts/manrope.woff2',
   '/assets/icons/logo.svg', '/assets/icons/icon-192.png', '/assets/icons/icon-512.png',
 ];
