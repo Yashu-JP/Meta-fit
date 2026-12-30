@@ -12,23 +12,68 @@ from app.users.models import User
 from app.workouts.models import Workout, WorkoutExercise
 
 MUSCLE_GROUP_TO_ANATOMY = {
-    "chest": ["pec_major"],
-    "back": ["lats", "rhomboids"],
-    "shoulders": ["ant_deltoid", "lat_deltoid"],
+    "chest": ["pec_major", "pec_minor", "serratus_anterior"],
+    "pectoralis major": ["pec_major", "pec_minor"],
+    "back": ["lats", "rhomboids", "trapezius"],
+    "middle back": ["rhomboids", "trapezius"],
+    "upper back": ["trapezius", "rhomboids"],
+    "lats": ["lats"],
+    "latissimus dorsi": ["lats"],
+    "rhomboids": ["rhomboids"],
+    "traps": ["trapezius"],
+    "trapezius": ["trapezius"],
+    "shoulders": ["ant_deltoid", "lat_deltoid", "post_deltoid"],
+    "deltoids": ["ant_deltoid", "lat_deltoid", "post_deltoid"],
+    "rear delts": ["post_deltoid"],
     "biceps": ["biceps"],
+    "biceps brachii": ["biceps"],
     "triceps": ["triceps"],
+    "triceps brachii": ["triceps"],
     "forearms": ["forearms"],
-    "core": ["rectus_abdominis", "obliques"],
+    "core": ["rectus_abdominis", "obliques", "transverse_abdominis"],
+    "abs": ["rectus_abdominis"],
+    "obliques": ["obliques"],
     "quadriceps": ["quads"],
     "quads": ["quads"],
     "hamstrings": ["hamstrings"],
-    "glutes": ["glute_max", "glute_med"],
+    "glutes": ["glute_max", "glute_med", "glute_min"],
+    "gluteus maximus": ["glute_max"],
+    "gluteus medius": ["glute_med", "glute_min"],
     "calves": ["gastrocnemius", "soleus"],
+    "gastrocnemius": ["gastrocnemius"],
+    "soleus": ["soleus"],
     "neck": ["neck"],
-    "full body": ["glute_max", "quads", "pec_major", "lats"],
-    "cardio": ["quads", "gastrocnemius"],
-    "mobility": ["hamstrings", "glutes", "obliques"],
+    "posterior chain": ["glute_max", "hamstrings", "lats"],
+    "full body": ["glute_max", "quads", "pec_major", "lats", "ant_deltoid", "rectus_abdominis"],
+    "cardio": ["quads", "gastrocnemius", "soleus", "hamstrings"],
+    "mobility": ["hamstrings", "glute_med", "obliques"],
 }
+
+
+def resolve_anatomy_ids(group: str) -> list[str]:
+    key = (group or "").strip().lower()
+    if key in MUSCLE_GROUP_TO_ANATOMY:
+        return list(MUSCLE_GROUP_TO_ANATOMY[key])
+    hits: list[str] = []
+    keyword_map = [
+        ("pec", "pec_major"), ("chest", "pec_major"), ("serratus", "serratus_anterior"),
+        ("latissimus", "lats"), ("lat ", "lats"), ("lats", "lats"), ("rhomboid", "rhomboids"),
+        ("trap", "trapezius"), ("rear delt", "post_deltoid"), ("lateral delt", "lat_deltoid"),
+        ("anterior", "ant_deltoid"), ("delt", "ant_deltoid"), ("shoulder", "lat_deltoid"),
+        ("bicep", "biceps"), ("tricep", "triceps"), ("forearm", "forearms"), ("wrist", "forearms"), ("grip", "forearms"),
+        ("rectus", "rectus_abdominis"), ("abdom", "rectus_abdominis"), ("oblique", "obliques"),
+        ("deep core", "transverse_abdominis"), ("core", "rectus_abdominis"),
+        ("quad", "quads"), ("hamstring", "hamstrings"), ("adductor", "adductors"),
+        ("gluteus max", "glute_max"), ("gluteus med", "glute_med"), ("glute", "glute_max"),
+        ("gastroc", "gastrocnemius"), ("soleus", "soleus"), ("calf", "gastrocnemius"), ("calves", "gastrocnemius"),
+        ("ankle", "tibialis"), ("tibial", "tibialis"), ("neck", "neck"),
+        ("aerobic", "quads"), ("cardio", "gastrocnemius"), ("posterior", "hamstrings"),
+        ("spinal", "obliques"), ("hip", "glute_med"), ("full body", "pec_major"),
+    ]
+    for needle, aid in keyword_map:
+        if needle in key and aid not in hits:
+            hits.append(aid)
+    return hits
 
 
 def parse_date(value: str | date | None, fallback: date | None = None) -> date:
@@ -333,7 +378,7 @@ def workout_analytics(db: Session, user: User, days: int = 90) -> dict:
             "sets": sets,
             "percent": round(sets / max_sets * 100),
             "last_trained": muscle_last.get(group).isoformat() if muscle_last.get(group) else None,
-            "anatomy_ids": MUSCLE_GROUP_TO_ANATOMY.get(group.lower(), []),
+            "anatomy_ids": resolve_anatomy_ids(group),
         }
         for group, sets in sorted(muscle_sets.items(), key=lambda kv: kv[1], reverse=True)
     ]
@@ -396,7 +441,7 @@ def workout_analytics(db: Session, user: User, days: int = 90) -> dict:
             "hours_since": round(hours, 1),
             "recovery_pct": pct,
             "status": status,
-            "anatomy_ids": MUSCLE_GROUP_TO_ANATOMY.get(group.lower(), []),
+            "anatomy_ids": resolve_anatomy_ids(group),
         })
     rest_days = [
         {"date": w.date.isoformat(), "name": w.name}

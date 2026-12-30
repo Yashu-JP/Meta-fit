@@ -1,8 +1,61 @@
 // Live map step counter: accelerometer step detection + GPS route/distance on a
 // real-time map (Google Maps when a browser key is configured, otherwise a
 // built-in vector street map that pans with your position).
-import { api, state, escapeHtml, num, formatDistance, formatClock, formatPace, formatSpeed, toast } from './app.js';
+import { api, state, escapeHtml, num, formatDistance, formatClock, formatPace, formatSpeed, toast, openModal } from './app.js';
 import { icon } from './icons.js';
+
+const LOCAL_MAPS_KEY = 'mf_google_maps_key';
+
+export function getEffectiveMapsKey() {
+  return state.config?.maps?.api_key || (typeof localStorage !== 'undefined' ? (localStorage.getItem(LOCAL_MAPS_KEY) || '').trim() : '') || null;
+}
+
+export function setLocalMapsKey(key) {
+  const clean = String(key || '').trim();
+  if (clean) localStorage.setItem(LOCAL_MAPS_KEY, clean);
+  else localStorage.removeItem(LOCAL_MAPS_KEY);
+  window.dispatchEvent(new CustomEvent('mf:maps-key-changed', { detail: { configured: Boolean(clean) } }));
+}
+
+export function openMapsConfigModal(onSaved) {
+  const serverKey = Boolean(state.config?.maps?.api_key);
+  const localKey = localStorage.getItem(LOCAL_MAPS_KEY) || '';
+  const modal = openModal({
+    title: 'Connect Google Maps',
+    subtitle: 'Enable live Google street, satellite & terrain maps for route tracking.',
+    body: `<div class="stack-sm">
+      ${serverKey ? `<div class="inline-note sage">${icon('checkCircle', 16)}<div><strong>Server Google Maps key is active.</strong> Your deployment already supplies <code>GOOGLE_MAPS_API_KEY</code> via <code>.env</code>.</div></div>` : `<div class="inline-note">${icon('info', 16)}<div>No server key is currently set in <code>.env</code> (<code>GOOGLE_MAPS_API_KEY</code> is empty). You can connect a browser key here for this device, or add it to <code>.env</code> for everyone.</div></div>`}
+      <form id="maps-key-form" class="stack-sm" novalidate>
+        <label class="field">
+          <span class="field-label">Google Maps JavaScript API Key</span>
+          <input class="input" name="api_key" type="text" autocomplete="off" spellcheck="false" placeholder="AIzaSy…" value="${escapeHtml(localKey)}">
+          <span class="field-hint">Restrict this key by HTTP referrer in Google Cloud Console and enable the <strong>Maps JavaScript API</strong>.</span>
+        </label>
+        <div class="tiny muted">For permanent server configuration, set <code>GOOGLE_MAPS_API_KEY=your_key</code> in <code>Meta-fit/.env</code> and restart the server.</div>
+      </form>
+    </div>`,
+    footer: `${localKey ? `<button class="btn btn-ghost danger" type="button" data-maps-clear>Clear local key</button>` : ''}<button class="btn btn-ghost" type="button" data-modal-close>Cancel</button><button class="btn btn-primary" type="submit" form="maps-key-form" data-maps-save>${icon('check', 15)} Connect &amp; reload map</button>`,
+  });
+  modal.body.querySelector('#maps-key-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = new FormData(e.currentTarget).get('api_key');
+    const clean = String(val || '').trim();
+    if (clean && clean.length < 15) {
+      toast('Enter a valid Google Maps JavaScript API key (usually starts with AIza).', 'warning');
+      return;
+    }
+    setLocalMapsKey(clean);
+    modal.close(true);
+    toast(clean ? 'Google Maps key saved. Loading live map…' : 'Using built-in preview map.', 'success');
+    if (typeof onSaved === 'function') onSaved(getEffectiveMapsKey());
+  });
+  modal.footer.querySelector('[data-maps-clear]')?.addEventListener('click', () => {
+    setLocalMapsKey('');
+    modal.close(true);
+    toast('Local Google Maps key cleared.', 'info');
+    if (typeof onSaved === 'function') onSaved(getEffectiveMapsKey());
+  });
+}
 
 const EARTH_R = 6371000;
 const SENSITIVITY = {
@@ -135,6 +188,16 @@ function createVectorMap(host) {
       if (!origin && route.length) origin = { lat: route[0].lat, lng: route[0].lng };
       schedule();
     },
+    recenter() {
+      schedule();
+    },
+    fitRoute() {
+      if (route.length) {
+        origin = { lat: route[0].lat, lng: route[0].lng };
+        me = route[route.length - 1];
+      }
+      schedule();
+    },
     reset() {
       origin = null; me = null; route = [];
       schedule();
@@ -147,54 +210,266 @@ function createVectorMap(host) {
 }
 
 // ------------------------------------------------------------------ google map
+let mapsLoaderPromise = null;
+let mapsAuthFailed = false;
+let mapsLoadedKey = null;
+
 function loadGoogleMaps(apiKey) {
-  if (window.google?.maps) return Promise.resolve(window.google.maps);
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector('script[data-metafit-maps]');
-    const timeout = setTimeout(() => reject(new Error('Google Maps did not load in time.')), 9000);
-    const done = () => {
-      clearTimeout(timeout);
-      if (window.google?.maps) resolve(window.google.maps); else reject(new Error('Google Maps unavailable.'));
+  if (!apiKey) return Promise.reject(new Error('No Google Maps API key configured.'));
+  if (mapsLoadedKey && mapsLoadedKey !== apiKey) {
+    mapsLoaderPromise = null;
+    mapsAuthFailed = false;
+    document.querySelectorAll('script[data-metafit-maps]').forEach((el) => el.remove());
+    try { delete window.google?.maps; } catch { /* ignore */ }
+  }
+  if (window.google?.maps?.importLibrary && !mapsAuthFailed && mapsLoadedKey === apiKey) {
+    return Promise.resolve(window.google.maps);
+  }
+  if (window.google?.maps?.Map && !mapsAuthFailed && mapsLoadedKey === apiKey) {
+    return Promise.resolve(window.google.maps);
+  }
+  if (mapsLoaderPromise && mapsLoadedKey === apiKey) return mapsLoaderPromise;
+
+  mapsLoadedKey = apiKey;
+  mapsAuthFailed = false;
+  mapsLoaderPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      mapsLoaderPromise = null;
+      reject(err instanceof Error ? err : new Error(String(err)));
     };
-    if (existing) { existing.addEventListener('load', done, { once: true }); existing.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('Google Maps failed to load.')); }, { once: true }); return; }
+    const succeed = (maps) => {
+      if (settled) return;
+      settled = true;
+      resolve(maps);
+    };
+    window.gm_authFailure = () => {
+      mapsAuthFailed = true;
+      window.dispatchEvent(new CustomEvent('mf:maps-auth-failure'));
+      fail(new Error('Google Maps rejected this API key (check Maps JavaScript API, billing & HTTP referrer restrictions).'));
+    };
+    const timeout = setTimeout(() => fail(new Error('Google Maps timed out while loading.')), 12000);
+    const cbName = '__mfGoogleMapsInit';
+    window[cbName] = () => {
+      clearTimeout(timeout);
+      if (mapsAuthFailed) return;
+      if (window.google?.maps) succeed(window.google.maps);
+      else fail(new Error('Google Maps loaded without exposing google.maps.'));
+    };
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&loading=async&v=weekly`;
-    script.async = true; script.defer = true; script.dataset.metafitMaps = '1';
-    script.onload = done;
-    script.onerror = () => { clearTimeout(timeout); reject(new Error('Google Maps failed to load.')); };
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&loading=async&callback=${cbName}`;
+    script.async = true;
+    script.defer = true;
+    script.dataset.metafitMaps = '1';
+    script.onerror = () => {
+      clearTimeout(timeout);
+      fail(new Error('Unable to load Google Maps JavaScript API (network or blocked script).'));
+    };
     document.head.appendChild(script);
   });
+  return mapsLoaderPromise;
 }
 
-async function createGoogleMapAdapter(host, apiKey) {
-  const maps = await loadGoogleMaps(apiKey);
+const METAFIT_MAP_STYLES = [
+  { featureType: 'poi.business', stylers: [{ visibility: 'off' }] },
+  { featureType: 'transit', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { featureType: 'water', elementType: 'geometry.fill', stylers: [{ color: '#c4deed' }] },
+  { featureType: 'landscape.natural', elementType: 'geometry.fill', stylers: [{ color: '#e9e6dc' }] },
+  { featureType: 'poi.park', elementType: 'geometry.fill', stylers: [{ color: '#cfe3c4' }] },
+  { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#f4d98d' }] },
+];
+
+export async function createGoogleMapAdapter(host, apiKey, opts = {}) {
+  const gmaps = await loadGoogleMaps(apiKey);
+  let MapCtor = gmaps.Map;
+  let PolylineCtor = gmaps.Polyline;
+  let CircleCtor = gmaps.Circle;
+  let MarkerCtor = gmaps.Marker;
+  let LatLngBoundsCtor = gmaps.LatLngBounds;
+  let SymbolPath = gmaps.SymbolPath;
+  if (typeof gmaps.importLibrary === 'function') {
+    const mapsLib = await gmaps.importLibrary('maps');
+    MapCtor = mapsLib.Map || MapCtor;
+    PolylineCtor = mapsLib.Polyline || PolylineCtor;
+    CircleCtor = mapsLib.Circle || CircleCtor;
+    LatLngBoundsCtor = gmaps.LatLngBounds || mapsLib.LatLngBounds || LatLngBoundsCtor;
+    SymbolPath = gmaps.SymbolPath || mapsLib.SymbolPath || SymbolPath;
+    try {
+      const markerLib = await gmaps.importLibrary('marker');
+      MarkerCtor = gmaps.Marker || markerLib.Marker || MarkerCtor;
+    } catch { /* legacy Marker may still be available on gmaps */ }
+  }
+  if (!MapCtor) throw new Error('Google Maps Map constructor unavailable.');
+
   host.innerHTML = '<div class="step-map-google" data-map-kind="google"></div>';
   const el = host.querySelector('.step-map-google');
-  const map = new maps.Map(el, {
-    center: { lat: 0, lng: 0 }, zoom: 18, disableDefaultUI: true, gestureHandling: 'none',
-    clickableIcons: false, keyboardShortcuts: false, streetViewControl: false, mapTypeControl: false, fullscreenControl: false,
+  const initialCenter = opts.center || { lat: 12.9716, lng: 77.5946 };
+  const map = new MapCtor(el, {
+    center: initialCenter,
+    zoom: opts.zoom || 15,
+    mapTypeControl: opts.interactive !== false,
+    mapTypeControlOptions: { mapTypeIds: ['roadmap', 'terrain', 'hybrid'] },
+    zoomControl: opts.interactive !== false,
+    fullscreenControl: opts.interactive !== false,
+    streetViewControl: false,
+    gestureHandling: opts.interactive === false ? 'none' : 'cooperative',
+    styles: METAFIT_MAP_STYLES,
   });
-  const line = new maps.Polyline({ map, path: [], strokeColor: '#3478F6', strokeOpacity: 1, strokeWeight: 5 });
-  const casing = new maps.Polyline({ map, path: [], strokeColor: '#FFFFFF', strokeOpacity: 0.95, strokeWeight: 9 });
-  const me = new maps.Marker({ map, visible: false, zIndex: 5, title: 'You', icon: { path: maps.SymbolPath.CIRCLE, scale: 7, fillColor: '#3478F6', fillOpacity: 1, strokeColor: '#FFFFFF', strokeWeight: 3 } });
-  const start = new maps.Marker({ map, visible: false, zIndex: 4, title: 'Start', icon: { path: maps.SymbolPath.CIRCLE, scale: 5, fillColor: '#4E5F4B', fillOpacity: 1, strokeColor: '#FFFFFF', strokeWeight: 2 } });
+  const casing = PolylineCtor ? new PolylineCtor({ map, path: [], strokeColor: '#FFFFFF', strokeOpacity: 0.95, strokeWeight: 9, zIndex: 2 }) : null;
+  const line = PolylineCtor ? new PolylineCtor({ map, path: [], strokeColor: '#3478F6', strokeOpacity: 1, strokeWeight: 5, zIndex: 3 }) : null;
+  const accCircle = CircleCtor ? new CircleCtor({ map, visible: false, radius: 15, fillColor: '#3478F6', fillOpacity: 0.14, strokeColor: '#3478F6', strokeOpacity: 0.35, strokeWeight: 1, zIndex: 1 }) : null;
+  const me = MarkerCtor ? new MarkerCtor({
+    map, visible: false, zIndex: 5, title: 'Your live location',
+    icon: SymbolPath ? { path: SymbolPath.CIRCLE, scale: 8, fillColor: '#3478F6', fillOpacity: 1, strokeColor: '#FFFFFF', strokeWeight: 3 } : undefined,
+  }) : null;
+  const start = MarkerCtor ? new MarkerCtor({
+    map, visible: false, zIndex: 4, title: 'Start point',
+    icon: SymbolPath ? { path: SymbolPath.CIRCLE, scale: 6, fillColor: '#4E5F4B', fillOpacity: 1, strokeColor: '#FFFFFF', strokeWeight: 2.5 } : undefined,
+  }) : null;
   let last = null;
+  let currentPath = [];
+  let followMe = true;
+  if (map.addListener) {
+    map.addListener('dragstart', () => { followMe = false; });
+  }
   return {
     kind: 'google',
+    map,
     setPosition(pos) {
-      const ll = { lat: pos.lat, lng: pos.lng };
-      me.setPosition(ll); me.setVisible(true);
-      if (!last) map.setCenter(ll);
-      else if (haversine(last, ll) > 0.6) map.panTo(ll);
+      const ll = { lat: Number(pos.lat), lng: Number(pos.lng) };
+      if (!Number.isFinite(ll.lat) || !Number.isFinite(ll.lng)) return;
+      me?.setPosition(ll); me?.setVisible(true);
+      if (accCircle) {
+        accCircle.setCenter(ll);
+        accCircle.setRadius(Math.max(8, Math.min(200, Number(pos.accuracy) || 18)));
+        accCircle.setVisible(true);
+      }
+      if (!last) { map.setCenter(ll); map.setZoom(17); }
+      else if (followMe && haversine(last, ll) > 0.6) map.panTo(ll);
       last = ll;
     },
     setRoute(points) {
-      const path = (points || []).map((p) => ({ lat: p.lat, lng: p.lng }));
-      line.setPath(path); casing.setPath(path);
-      if (path.length) { start.setPosition(path[0]); start.setVisible(true); } else start.setVisible(false);
+      currentPath = (points || []).map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+      line?.setPath(currentPath);
+      casing?.setPath(currentPath);
+      if (currentPath.length) {
+        start?.setPosition(currentPath[0]);
+        start?.setVisible(true);
+      } else start?.setVisible(false);
     },
-    reset() { line.setPath([]); casing.setPath([]); me.setVisible(false); start.setVisible(false); last = null; },
-    destroy() { try { line.setMap(null); casing.setMap(null); me.setMap(null); start.setMap(null); } catch { /* ignore */ } host.innerHTML = ''; },
+    recenter() {
+      followMe = true;
+      if (last) { map.panTo(last); if (map.getZoom() < 16) map.setZoom(17); }
+      else if (currentPath.length) { map.panTo(currentPath[currentPath.length - 1]); }
+    },
+    fitRoute() {
+      if (!currentPath.length || !LatLngBoundsCtor) return;
+      const bounds = new LatLngBoundsCtor();
+      currentPath.forEach((pt) => bounds.extend(pt));
+      if (last) bounds.extend(last);
+      map.fitBounds(bounds, 48);
+    },
+    reset() {
+      currentPath = []; followMe = true;
+      line?.setPath([]); casing?.setPath([]);
+      me?.setVisible(false); start?.setVisible(false); accCircle?.setVisible(false);
+      last = null;
+    },
+    destroy() {
+      try { line?.setMap(null); casing?.setMap(null); me?.setMap(null); start?.setMap(null); accCircle?.setMap(null); } catch { /* ignore */ }
+      host.innerHTML = '';
+    },
+  };
+}
+
+// Mount a standalone live map card (used on Home page to connect Google Maps directly).
+export function mountHomeMapWidget(host, { route = [], onOpenActivity } = {}) {
+  let adapter = null;
+  let destroyed = false;
+  let token = 0;
+
+  const paintShell = (kind, errMsg = '') => {
+    const isGoogle = kind === 'google';
+    const hasKey = Boolean(getEffectiveMapsKey());
+    host.innerHTML = `<div class="home-map-wrap">
+      <div class="home-map-canvas" data-home-map-host></div>
+      <div class="home-map-top">
+        <span class="chip ${isGoogle ? 'chip-sage' : 'chip-apricot'}">${icon(isGoogle ? 'checkCircle' : 'mapPin', 12)} ${isGoogle ? 'Google Maps Live' : (errMsg ? 'Google Maps Key Error' : 'Preview Vector Map')}</span>
+        <div class="row gap-xs">
+          <button class="btn btn-xs ${isGoogle ? 'btn-soft' : 'btn-primary'}" type="button" data-home-maps-cfg>${icon('sliders', 12)} ${hasKey ? 'Map settings' : 'Connect Google Maps'}</button>
+          <button class="btn btn-xs btn-soft" type="button" data-home-maps-locate title="Use my current location">${icon('locate', 12)} Locate</button>
+          ${onOpenActivity ? `<a class="btn btn-xs btn-ghost" href="#/app/activity">Full tracker ${icon('arrowRight', 12)}</a>` : ''}
+        </div>
+      </div>
+      ${errMsg ? `<div class="home-map-err">${icon('alert', 14)}<span>${escapeHtml(errMsg)}</span></div>` : ''}
+    </div>`;
+    const mapHost = host.querySelector('[data-home-map-host]');
+    host.querySelector('[data-home-maps-cfg]')?.addEventListener('click', () => openMapsConfigModal(() => load()));
+    host.querySelector('[data-home-maps-locate]')?.addEventListener('click', () => {
+      if (!navigator.geolocation) { toast('Geolocation is not supported in this browser.', 'warning'); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          adapter?.setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy });
+          adapter?.recenter?.();
+          toast('Centered on your live GPS location.', 'success');
+        },
+        () => toast('Allow location permission to center on your position.', 'info'),
+        { enableHighAccuracy: true, timeout: 10000 },
+      );
+    });
+    return mapHost;
+  };
+
+  async function load() {
+    const my = ++token;
+    if (adapter) { adapter.destroy(); adapter = null; }
+    const apiKey = getEffectiveMapsKey();
+    const mapHost = paintShell(apiKey ? 'loading' : 'vector');
+    if (apiKey) {
+      try {
+        const g = await createGoogleMapAdapter(mapHost, apiKey, { interactive: true, zoom: route.length ? 14 : 13 });
+        if (destroyed || my !== token) { g.destroy(); return; }
+        adapter = g;
+        if (route.length) { g.setRoute(route); g.fitRoute(); }
+        const badge = host.querySelector('.home-map-top .chip');
+        if (badge) { badge.className = 'chip chip-sage'; badge.innerHTML = `${icon('checkCircle', 12)} Google Maps Live`; }
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => { if (!destroyed && my === token) { g.setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }); if (!route.length) g.recenter(); } },
+            () => { /* optional */ },
+            { maximumAge: 60000, timeout: 6000 },
+          );
+        }
+        return;
+      } catch (err) {
+        if (destroyed || my !== token) return;
+        const fallbackHost = paintShell('vector', err.message || 'Could not load Google Maps.');
+        adapter = createVectorMap(fallbackHost);
+        if (route.length) adapter.setRoute(route);
+        return;
+      }
+    }
+    adapter = createVectorMap(mapHost);
+    if (route.length) adapter.setRoute(route);
+    else if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { if (!destroyed && my === token) adapter?.setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }); },
+        () => { /* keep waiting badge */ },
+        { maximumAge: 60000, timeout: 5000 },
+      );
+    }
+  }
+
+  load();
+  const onAuthFail = () => { if (!destroyed) paintShell('vector', 'Google Maps rejected the API key. Check Maps JavaScript API, billing & referrer restrictions.'); };
+  window.addEventListener('mf:maps-auth-failure', onAuthFail);
+  return () => {
+    destroyed = true;
+    window.removeEventListener('mf:maps-auth-failure', onAuthFail);
+    adapter?.destroy();
+    adapter = null;
   };
 }
 
@@ -226,6 +501,8 @@ class StepTracker {
     this.error = '';
     this.saved = null;
     this.saveError = '';
+    this.mapKindLabel = 'Initializing map…';
+    this.mapErr = '';
     this.accel = { lp: null, armed: true, lastStepPerf: 0 };
     this.boundMotion = (e) => this.onMotion(e);
     this.boundMotionNoData = () => this.markMotionUnavailable();
@@ -378,6 +655,8 @@ class StepTracker {
     this.gpsStatus = 'requesting';
     this.motionStatus = 'requesting';
     this.message = '';
+    this.mapKindLabel = 'Initializing map…';
+    this.mapErr = '';
     this.accel = { lp: null, armed: true, lastStepPerf: 0 };
     this.motionPeak = 0;
     this.render();
@@ -487,17 +766,29 @@ class StepTracker {
     const host = this.mapHost;
     if (!host) return;
     if (this.map) { this.map.destroy(); this.map = null; }
+    const updateNote = (text, tone = '') => {
+      this.mapKindLabel = text;
+      const note = this.host?.querySelector('.step-map-note');
+      if (note) { note.textContent = text; note.dataset.tone = tone; }
+    };
     const apply = (adapter) => {
       if (token !== this.mapToken || !this.host) { adapter.destroy(); return; }
       this.map = adapter;
+      if (adapter.kind === 'google') updateNote('Google Maps · Live street & satellite', 'ok');
+      else if (this.mapErr) updateNote(`Preview map (${this.mapErr})`, 'warn');
+      else updateNote('Preview map · Connect Google Maps for live tiles', 'muted');
       if (this.position) adapter.setPosition(this.position);
       if (this.route.length) adapter.setRoute(this.route);
     };
-    if (this.cfg.apiKey && host) {
-      createGoogleMapAdapter(host, this.cfg.apiKey)
+    const apiKey = this.cfg.apiKey || getEffectiveMapsKey();
+    this.mapErr = '';
+    if (apiKey && host) {
+      updateNote('Connecting to Google Maps…');
+      createGoogleMapAdapter(host, apiKey, { interactive: true })
         .then(apply)
-        .catch(() => {
+        .catch((err) => {
           if (token !== this.mapToken || !this.host) return;
+          this.mapErr = err?.message || 'failed to load';
           apply(createVectorMap(host));
         });
     } else {
@@ -552,7 +843,12 @@ class StepTracker {
       <div class="step-body">
         <div class="step-map-panel">
           <div class="step-map-host" data-step-map></div>
-          <div class="step-map-note">${this.mapKindLabel || ''}</div>
+          <div class="step-map-overlay-actions">
+            <button class="step-map-btn" type="button" data-step-action="maps-cfg" title="Connect or change Google Maps API key">${icon('sliders', 13)}<span>${getEffectiveMapsKey() ? 'Google Maps' : 'Connect Google Maps'}</span></button>
+            <button class="step-map-btn" type="button" data-step-action="recenter" title="Recenter on your location">${icon('locate', 13)}</button>
+            <button class="step-map-btn" type="button" data-step-action="fit" title="Fit full route">${icon('maximize', 13)}</button>
+          </div>
+          <div class="step-map-note">${escapeHtml(this.mapKindLabel || '')}</div>
         </div>
         <div class="step-numbers">
           <div class="step-primary">
@@ -601,6 +897,9 @@ class StepTracker {
       else if (action === 'finish') this.finish();
       else if (action === 'discard') this.discard();
       else if (action === 'tap') this.countStep();
+      else if (action === 'recenter') this.map?.recenter?.();
+      else if (action === 'fit') this.map?.fitRoute?.();
+      else if (action === 'maps-cfg') openMapsConfigModal((key) => { this.cfg.apiKey = key; this.initMap(); });
     }));
     host.querySelector('[data-step-sensitivity]')?.addEventListener('change', (e) => this.setSensitivity(e.target.value));
     this.sync();

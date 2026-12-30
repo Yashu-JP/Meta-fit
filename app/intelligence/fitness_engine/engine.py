@@ -11,7 +11,7 @@ from app.activity.service import serialize_day
 from app.nutrition.models import FoodLog, WaterLog
 from app.nutrition.services.nutrition_service import macro_distribution
 from app.profiles.models import WeightLog
-from app.profiles.service import calculate_targets, get_or_create_profile
+from app.profiles.service import calculate_composition, calculate_targets, get_or_create_profile
 from app.users.models import User, UserSettings
 from app.workouts import service as workout_svc
 
@@ -126,6 +126,7 @@ def dashboard(db: Session, user: User, day: date | None = None) -> dict:
     day = day or date.today()
     profile = get_or_create_profile(db, user)
     targets = calculate_targets(profile)
+    composition = calculate_composition(profile)
     settings = db.scalar(select(UserSettings).where(UserSettings.user_id == user.id))
     notif_prefs = (settings.notifications if settings and settings.notifications else {}) or {}
 
@@ -356,6 +357,7 @@ def dashboard(db: Session, user: User, day: date | None = None) -> dict:
             "preferred_workout_time": profile.preferred_workout_time,
         },
         "targets": targets,
+        "composition": composition,
         "today": today_out,
         "weekly": {
             "days": series,

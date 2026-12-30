@@ -3,6 +3,8 @@ import { api, state, escapeHtml, num, formatWeight, formatDistance, greeting } f
 import { icon } from './icons.js';
 import { compact } from './charts.js';
 import { loadingHtml, errorHtml, bindRetry, emptyState } from './ui.js';
+import { mountMiniAvatar3D } from './anatomy3d.js';
+import { mountHomeMapWidget } from './steptracker.js';
 
 function pct(value) {
   const n = Number(value);
@@ -37,6 +39,7 @@ export async function render(page, ctx) {
   const wgt = today.weight || {};
   const targets = data.targets || {};
   const weekly = data.weekly || {};
+  const comp = data.composition || state.profile?.composition || {};
   const days = weekly.days || [];
   const progress = data.fitness_progress || {};
   const components = progress.components || [];
@@ -98,8 +101,6 @@ export async function render(page, ctx) {
   }).join('');
 
   page.innerHTML = `<div class="stack">
-    ${demoBannerHtml()}
-
     <section class="home-hero">
       <div class="home-hero-copy">
         <span class="eyebrow">${escapeHtml(data.date_label || greeting(first))}</span>
@@ -136,6 +137,28 @@ export async function render(page, ctx) {
             ${metricTile({ percent: nut.protein_percent, value: `${num(nut.protein_g || 0)} g`, target: `${num(nut.protein_target_g || 0)} g`, title: 'Protein', note: `${num(nut.protein_remaining_g ?? Math.max(0, (Number(nut.protein_target_g) || 0) - (Number(nut.protein_g) || 0)), 0)} g remaining` })}
             ${metricTile({ percent: act.step_percent, value: `${num(act.steps || 0)}`, target: `${num(act.step_goal || 0)}`, unit: 'steps', title: 'Steps', note: `${num(act.active_minutes || 0)} active min \u00b7 ${formatDistance(act.distance_km)}` })}
             ${metricTile({ percent: nut.water_percent, value: `${num(nut.water_ml || 0)} ml`, target: `${num(nut.water_goal_ml || 0)} ml`, title: 'Water', note: `${num(Math.max(0, (Number(nut.water_goal_ml) || 0) - (Number(nut.water_ml) || 0)), 0)} ml to goal` })}
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">360° Live Avatar &amp; Google Maps</span>
+              <h3>Your connected body &amp; live route map</h3>
+              <p class="card-sub">Live 3D virtual anatomy tuned to your profile alongside your real-time GPS &amp; Google Maps tracker.</p>
+            </div>
+          </div>
+          <div class="home-connected-grid">
+            <div class="home-avatar-box">
+              <div id="home-avatar-3d" class="home-avatar-canvas"></div>
+              <div class="home-avatar-meta">
+                <div><small>Body fat</small><strong>${comp.body_fat_pct != null ? `${num(comp.body_fat_pct, 1)}%` : '—'}</strong><span>${escapeHtml(comp.body_fat_source === 'measured' ? 'measured' : 'auto-est.')}</span></div>
+                <div><small>Muscle</small><strong>${comp.muscle_mass_pct != null ? `${num(comp.muscle_mass_pct, 1)}%` : '—'}</strong><span>${comp.muscle_mass_kg != null ? `${num(comp.muscle_mass_kg, 1)} kg` : ''}</span></div>
+                <div><small>Weight</small><strong>${wgt.current_kg != null ? formatWeight(wgt.current_kg) : '—'}</strong><span>${escapeHtml(comp.build || '')}</span></div>
+              </div>
+              <a class="btn btn-primary btn-sm" href="#/app/anatomy">${icon('body', 14)} Open 360° Anatomy &amp; Compare</a>
+            </div>
+            <div id="home-map-widget" class="home-map-box"></div>
           </div>
         </section>
 
@@ -268,5 +291,40 @@ export async function render(page, ctx) {
 
   page.querySelector('[data-open-ai]')?.addEventListener('click', () => ctx.openAi('How am I doing today?'));
 
-  return () => {};
+  const avatarHost = page.querySelector('#home-avatar-3d');
+  const mapHost = page.querySelector('#home-map-widget');
+  let miniAvatar = null;
+  let unmountMap = null;
+  let disposed = false;
+
+  if (avatarHost) {
+    mountMiniAvatar3D(avatarHost, {
+      gender: comp.sex_basis === 'female' ? 'female' : (state.profile?.gender === 'female' ? 'female' : 'male'),
+      heightCm: comp.height_cm || state.profile?.height_cm || 175,
+      weightKg: comp.weight_kg || wgt.current_kg || 74,
+      bodyFatPct: comp.body_fat_pct ?? 18,
+      muscleMassPct: comp.muscle_mass_pct ?? 42,
+      age: state.profile?.age || 28,
+      build: comp.build || 'athletic',
+      layer: 'muscles',
+      autoRotate: true,
+    }).then((handle) => {
+      if (disposed) handle?.dispose?.();
+      else miniAvatar = handle;
+    });
+  }
+
+  if (mapHost) {
+    unmountMap = mountHomeMapWidget(mapHost, { onOpenActivity: true });
+  }
+
+  const onWorkoutPulse = () => { miniAvatar?.pulse?.(['pec_major', 'lats', 'quads', 'glute_max', 'ant_deltoid']); };
+  window.addEventListener('mf:workout-completed', onWorkoutPulse);
+
+  return () => {
+    disposed = true;
+    window.removeEventListener('mf:workout-completed', onWorkoutPulse);
+    miniAvatar?.dispose?.();
+    unmountMap?.();
+  };
 }

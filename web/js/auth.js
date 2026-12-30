@@ -17,6 +17,7 @@ function passwordStrength(value) {
   return ['Strong', 'strong'];
 }
 import { icon, logoSvg } from './icons.js';
+import { estimateComposition } from './anatomy3d.js';
 
 // ---------------------------------------------------------------------------
 // Legal content
@@ -353,6 +354,16 @@ export async function renderOnboarding(page, ctx = {}) {
   function previewMarkup() {
     const d = derived();
     const goal = GOALS.find((g) => g.id === form.primary_goal);
+    const comp = form.height_cm && form.current_weight_kg
+      ? estimateComposition({
+          gender: form.gender === 'female' ? 'female' : 'male',
+          heightCm: form.height_cm,
+          weightKg: form.current_weight_kg,
+          age: ageNumber(),
+          goal: form.primary_goal || 'healthy_tracking',
+          targetWeightKg: form.target_weight_kg,
+        })
+      : null;
     return `<aside class="ob-preview card">
       <span class="eyebrow">Your intelligence preview</span>
       <div class="ob-person">
@@ -364,17 +375,20 @@ export async function renderOnboarding(page, ctx = {}) {
         <div><small>Primary goal</small><strong>${goal ? goal.title : 'Not chosen yet'}</strong></div>
       </div>
       <dl class="ob-preview-list">
+        <div><dt>Est. body fat %</dt><dd>${comp ? `${comp.body_fat_pct}%` : '—'}</dd></div>
+        <div><dt>Est. muscle mass %</dt><dd>${comp ? `${comp.muscle_mass_pct}% (${comp.muscle_mass_kg} kg)` : '—'}</dd></div>
+        <div><dt>3D anatomy build</dt><dd>${comp ? escapeHtml(comp.build.charAt(0).toUpperCase() + comp.build.slice(1)) : '—'}</dd></div>
         <div><dt>Daily calorie target</dt><dd>${form.calorie_target ? `${Number(form.calorie_target).toLocaleString()} kcal` : '—'}</dd></div>
         <div><dt>Protein target</dt><dd>${form.current_weight_kg ? `${d.protein} g` : '—'}</dd></div>
         <div><dt>Weekly sessions</dt><dd>${form.training_frequency || '—'} / week</dd></div>
         <div><dt>Daily step goal</dt><dd>${Number(form.step_goal || 0).toLocaleString()}</dd></div>
         <div><dt>Hydration goal</dt><dd>${Number(form.water_goal_ml || 0).toLocaleString()} ml</dd></div>
       </dl>
-      <p class="ob-preview-note">${icon('info', 14)} Targets are deterministic estimates using the Mifflin-St Jeor equation. You can adjust them anytime in Settings.</p>
+      <p class="ob-preview-note">${icon('info', 14)} Body fat %, muscle mass % &amp; targets are auto-estimated from your height, weight, age &amp; sex so your 3D anatomy avatar is ready on login.</p>
       <ul class="ob-unlocks">
-        <li>${icon('checkCircle', 15)} Personal dashboard &amp; daily briefing</li>
-        <li>${icon('checkCircle', 15)} Nutrition analysis &amp; meal timeline</li>
-        <li>${icon('checkCircle', 15)} Workout planner, 3D anatomy &amp; activity tracking</li>
+        <li>${icon('checkCircle', 15)} Live 360° 3D anatomy &amp; M vs F compare</li>
+        <li>${icon('checkCircle', 15)} Google Maps live route &amp; step tracker</li>
+        <li>${icon('checkCircle', 15)} Reactive workout-to-muscle tracking</li>
       </ul>
     </aside>`;
   }

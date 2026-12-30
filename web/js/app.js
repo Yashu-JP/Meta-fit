@@ -51,7 +51,7 @@ function cleanError(data, status) {
   return { message: status ? `Request failed (${status}).` : 'Request failed.', code: 'error', fields: null, details: null };
 }
 
-const AUTH_FREE = new Set(['/auth/me', '/auth/logout', '/auth/signup', '/auth/login', '/auth/google/url', '/auth/google', '/config/public', '/health']);
+const AUTH_FREE = new Set(['/auth/logout', '/auth/signup', '/auth/login', '/auth/google/url', '/auth/google', '/config/public', '/health']);
 
 export async function api(path, { method = 'GET', body = undefined, form = null, auth = true, signal = undefined, quiet401 = false } = {}) {
   const headers = { Accept: 'application/json' };
@@ -396,8 +396,8 @@ export async function bootstrap() {
   state.booted = true;
   await loadConfig();
   try {
-    const me = await api('/auth/me', { auth: false, quiet401: true });
-    if (me?.id) { state.user = me; if (!getToken()) { /* cookie session */ } }
+    const me = await api('/auth/me', { auth: true, quiet401: true });
+    if (me?.id) { state.user = me; }
   } catch { state.user = null; }
   // Handle OAuth redirect query params (?auth=success#/app/home or ?auth=error&reason=...#/login)
   const params = new URLSearchParams(location.search);
@@ -415,4 +415,8 @@ export async function bootstrap() {
 }
 
 window.addEventListener('hashchange', () => route());
-window.addEventListener('DOMContentLoaded', () => { route(); });
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', () => { route(); });
+} else {
+  route();
+}

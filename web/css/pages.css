@@ -41,7 +41,7 @@
 .holo-node.alt { background: radial-gradient(circle at 35% 35%, #F7F3FA, var(--lilac)); box-shadow: 0 0 0 5px rgba(164, 146, 173, .24), 0 0 22px rgba(164, 146, 173, .95); top: 50%; left: auto; right: -6px; margin: 0 -7px 0 0; }
 .holo-node.warm { background: radial-gradient(circle at 35% 35%, #F5FAF1, var(--sage)); box-shadow: 0 0 0 5px rgba(164, 176, 156, .24), 0 0 22px rgba(164, 176, 156, .95); top: 50%; left: -6px; margin: -7px 0 0 0; }
 .holo-core { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 36%; aspect-ratio: 1; display: grid; place-items: center; border-radius: 34%; background: radial-gradient(circle at 32% 28%, rgba(255, 247, 239, .22), rgba(52, 40, 60, .72)); border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 30px 60px -24px rgba(0, 0, 0, .65), inset 0 1px 0 rgba(255, 255, 255, .3); backdrop-filter: blur(10px); animation: floatY 5.5s ease-in-out infinite; }
-.holo-core svg { width: 62%; height: 62%; filter: drop-shadow(0 10px 22px rgba(0, 0, 0, .4)); }
+.holo-core svg, .holo-core img { width: 78%; height: 78%; object-fit: cover; border-radius: 22%; filter: drop-shadow(0 10px 22px rgba(0, 0, 0, .4)); }
 .holo-pulse-line { position: absolute; left: 8%; right: 8%; top: 50%; height: 2px; background: linear-gradient(90deg, transparent, rgba(206, 174, 159, .55), transparent); opacity: .6; }
 .holo-sweep { position: absolute; inset: 0; width: 100%; height: 100%; animation: spinSlow 12s linear infinite; opacity: .5; }
 .holo-tag { position: absolute; padding: .34rem .82rem; border-radius: 99px; font-size: .7rem; font-weight: 750; letter-spacing: .05em; color: #FBF5EF; background: rgba(38, 28, 46, .66); border: 1px solid rgba(255, 255, 255, .2); backdrop-filter: blur(8px); box-shadow: 0 10px 22px -14px rgba(0, 0, 0, .6); animation: floatY 6s ease-in-out infinite; white-space: nowrap; }
@@ -120,7 +120,7 @@
 .ob-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.1rem; }
 .ob-top .brand-text strong { color: var(--plum-ink); }
 .ob-top .brand-text small { color: var(--muted); }
-.ob-top .brand-mark svg { filter: drop-shadow(0 8px 14px rgba(84, 67, 91, .3)); }
+.ob-top .brand-mark svg, .ob-top .brand-mark img { filter: drop-shadow(0 8px 14px rgba(84, 67, 91, .3)); }
 .ob-shell { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 1.2rem; align-items: start; }
 .ob-main { padding: clamp(1.1rem, 2.2vw, 1.9rem); border-radius: 30px; }
 .ob-progress { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-bottom: 1.35rem; }

@@ -1,0 +1,11 @@
+{
+  "name": "meta-fit",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Meta-fit — 360° Fitness Intelligence Platform (FastAPI + static ES-module PWA)",
+  "scripts": {
+    "dev": "python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000",
+    "start": "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000",
+    "test": "python -m pytest"
+  }
+}

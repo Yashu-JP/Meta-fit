@@ -77,7 +77,18 @@
 .step-map-host { position: absolute; inset: 0; overflow: hidden; }
 .step-map-vector, .step-map-google { position: absolute; inset: 0; }
 .step-map-svg { width: 100%; height: 100%; display: block; }
-.step-map-note { position: absolute; left: .75rem; bottom: .7rem; z-index: 3; padding: .26rem .6rem; border-radius: 999px; background: rgba(255, 253, 249, .9); border: 1px solid rgba(78, 95, 75, .14); font-size: .64rem; font-weight: 700; color: var(--muted); }
+.step-map-note { position: absolute; left: .75rem; bottom: .7rem; z-index: 3; padding: .26rem .6rem; border-radius: 999px; background: rgba(255, 253, 249, .92); border: 1px solid rgba(78, 95, 75, .14); font-size: .64rem; font-weight: 700; color: var(--muted); max-width: calc(100% - 96px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-map-note[data-tone="ok"] { color: var(--evergreen); border-color: rgba(78, 95, 75, .28); background: rgba(235, 244, 232, .95); }
+.step-map-note[data-tone="warn"] { color: #8E332A; border-color: rgba(190, 70, 60, .26); background: rgba(253, 241, 239, .95); }
+.step-map-overlay-actions { position: absolute; left: .7rem; top: .7rem; z-index: 4; display: inline-flex; align-items: center; gap: .32rem; flex-wrap: wrap; max-width: calc(100% - 62px); }
+.step-map-btn { display: inline-flex; align-items: center; gap: .3rem; height: 30px; padding: 0 .62rem; border-radius: 999px; border: 1px solid rgba(78, 95, 75, .18); background: rgba(255, 253, 249, .94); color: var(--ink-2); font: inherit; font-size: .66rem; font-weight: 750; cursor: pointer; box-shadow: 0 4px 12px rgba(45, 38, 34, .14); backdrop-filter: blur(8px); transition: background .16s, transform .16s; }
+.step-map-btn:hover { background: #fff; transform: translateY(-1px); color: var(--plum-deep); }
+.home-map-wrap { position: relative; border-radius: 20px; overflow: hidden; border: 1px solid var(--line); background: #EAE6DD; min-height: 290px; }
+.home-map-canvas { position: relative; width: 100%; height: 290px; }
+.home-map-canvas .step-map-vector, .home-map-canvas .step-map-google { position: absolute; inset: 0; }
+.home-map-top { position: absolute; left: .7rem; right: .7rem; top: .7rem; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: .45rem; flex-wrap: wrap; pointer-events: none; }
+.home-map-top > * { pointer-events: auto; }
+.home-map-err { position: absolute; left: .7rem; right: .7rem; bottom: .7rem; z-index: 4; display: flex; align-items: center; gap: .4rem; padding: .48rem .7rem; border-radius: 12px; background: rgba(253, 241, 239, .96); border: 1px solid rgba(190, 70, 60, .25); color: #8E332A; font-size: .72rem; font-weight: 650; }
 .step-map-me, .step-map-start { position: absolute; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
 .step-map-me { width: 20px; height: 20px; display: grid; place-items: center; }
 .step-map-me .me-dot { width: 14px; height: 14px; border-radius: 50%; background: #3478F6; border: 3px solid #FFFFFF; box-shadow: 0 2px 8px rgba(20, 60, 140, .4); position: relative; z-index: 1; }

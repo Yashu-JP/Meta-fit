@@ -283,8 +283,9 @@ export async function render(page, ctx) {
   async function completeWorkout(id, btn) {
     setBusy(btn, true);
     try {
-      await api(`/workouts/${id}/complete`, { method: 'POST', body: {} });
+      const done = await api(`/workouts/${id}/complete`, { method: 'POST', body: {} });
       toast('Workout marked as completed.');
+      window.dispatchEvent(new CustomEvent('mf:workout-completed', { detail: done }));
       await refresh();
     } catch (err) { toast(err.message, 'error'); setBusy(btn, false); }
   }
@@ -368,6 +369,7 @@ export async function render(page, ctx) {
         const updated = await api(`/workouts/${w.id}/exercises/${cb.dataset.exToggle}`, { method: 'PATCH', body: { completed: cb.checked } });
         w = updated;
         toast(cb.checked ? 'Exercise completed.' : 'Exercise reopened.', 'success');
+        window.dispatchEvent(new CustomEvent('mf:workout-completed', { detail: { id: w.id } }));
         await refresh();
         modal.body.querySelector('[data-detail-body]').outerHTML = `<div class="stack-sm" data-detail-body>
           <div class="row wrap gap-sm"><span class="badge ${statusClass(w.status)}">${escapeHtml(w.status_label || w.status)}</span><span class="chip chip-ghost">${icon('dumbbell', 13)} ${num(w.exercise_count || 0)} exercises</span>${w.volume_kg ? `<span class="chip chip-plum">${icon('chart', 13)} ${num(w.volume_kg)} kg volume</span>` : ''}</div>
@@ -380,8 +382,10 @@ export async function render(page, ctx) {
     modal.footer.querySelector('[data-complete-detail]')?.addEventListener('click', async (e) => {
       setBusy(e.currentTarget, true);
       try {
-        await api(`/workouts/${w.id}/complete`, { method: 'POST', body: {} });
-        modal.close(); toast('Workout marked as completed.'); await refresh();
+        const done = await api(`/workouts/${w.id}/complete`, { method: 'POST', body: {} });
+        modal.close(); toast('Workout marked as completed.');
+        window.dispatchEvent(new CustomEvent('mf:workout-completed', { detail: done }));
+        await refresh();
       } catch (err) { toast(err.message, 'error'); setBusy(e.currentTarget, false); }
     });
     modal.footer.querySelector('[data-edit-detail]')?.addEventListener('click', () => { modal.close(); openWorkoutForm(w); });

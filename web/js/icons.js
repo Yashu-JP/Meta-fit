@@ -105,13 +105,6 @@ export function icon(name, size = 20, cls = '') {
 }
 export const hasIcon = (name) => Boolean(P[name]);
 export function logoSvg(size = 40) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <defs><linearGradient id="lg-${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#745E78"/><stop offset="1" stop-color="#4E5F4B"/></linearGradient></defs>
-    <rect width="64" height="64" rx="19" fill="url(#lg-${size})"/>
-    <circle cx="32" cy="32" r="22" stroke="#E1D7CC" stroke-width="1.7" opacity=".85"/>
-    <circle cx="32" cy="32" r="18" stroke="#CEAE9F" stroke-width="1.4" stroke-dasharray="30 14" stroke-linecap="round" transform="rotate(120 32 32)"/>
-    <path d="M32 17.5c4.4 3.4 5.7 7.8 3.4 12-1 1.8-2.3 3.1-3.4 4.4-1.1-1.3-2.4-2.6-3.4-4.4-2.3-4.2-1-8.6 3.4-12Z" fill="#F1E7DC"/>
-    <path d="M32 21.5v14.5M32 25c1.8.5 3.1 1.8 3.6 3.6M32 25c-1.8.5-3.1 1.8-3.6 3.6" stroke="#4E5F4B" stroke-width="1.7" stroke-linecap="round"/>
-    <path d="M17.5 38h7l2.6-5.4 3.8 11 3.2-8 2.2 2.4h10.2" stroke="#CEAE9F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`;
+  const src = size > 72 ? '/assets/icons/logo.png' : '/assets/icons/icon-192.png';
+  return `<img class="app-logo" src="${src}" width="${size}" height="${size}" alt="" aria-hidden="true" decoding="async">`;
 }
