@@ -61,9 +61,245 @@ GOAL_LABELS = {
     "healthy_tracking": "Healthy Fitness Tracking",
 }
 
+# Starting body structures. Used both for the 3D starting figure and to award a
+# small head start to people who already train (so they never start at the goal).
+BODY_STARTS: dict[str, dict] = {
+    "lean": {
+        "label": "Lean", "tagline": "Low fat, lighter frame", "icon": "activity",
+        "summary": "A lighter frame with little mass to spare. Building strength and adding healthy size is the fastest way to reshape your model.",
+        "head_start_xp": 0,
+    },
+    "average": {
+        "label": "Average", "tagline": "Untrained baseline", "icon": "user",
+        "summary": "A balanced everyday frame with room to add muscle and tighten up. Consistency will visibly change your shape.",
+        "head_start_xp": 50,
+    },
+    "soft": {
+        "label": "Soft", "tagline": "Higher body fat", "icon": "scale",
+        "summary": "Extra softness sits around the waist and chest. Fat loss with muscle retention gives the most dramatic transformation.",
+        "head_start_xp": 0,
+    },
+    "muscular": {
+        "label": "Muscular", "tagline": "Already training", "icon": "dumbbell",
+        "summary": "You already carry a strength base. Your evolution refines that foundation toward your peak athletic form.",
+        "head_start_xp": 250,
+    },
+}
+
+# Goal reference paths shown as the Diamond target form.
+BODY_PATHS: dict[str, dict] = {
+    "lean_bulk": {
+        "label": "Lean to Bulk", "short": "Lean to Bulk", "icon": "trendingUp",
+        "primary_goal": "muscle_gain", "goal_label": "Muscular bulk",
+        "tagline": "Add size and strength to a lighter frame",
+        "summary": "A controlled calorie surplus with progressive lifting adds visible muscle across shoulders, chest and arms.",
+        "outcomes": ["Higher daily calories and protein", "Shoulders, chest and arms gain size", "Model becomes broader and stronger"],
+    },
+    "cut_muscular": {
+        "label": "Bulk to Muscular", "short": "Bulk to Muscular", "icon": "flame",
+        "primary_goal": "fat_loss", "goal_label": "Lean and defined",
+        "tagline": "Strip body fat and reveal the muscle underneath",
+        "summary": "A steady calorie deficit with high protein burns fat while protecting muscle, revealing a leaner, defined frame.",
+        "outcomes": ["Moderate calorie deficit", "Body fat drops and the waist narrows", "Model becomes leaner and more defined"],
+    },
+    "recomp": {
+        "label": "Recomposition", "short": "Recompose", "icon": "refresh",
+        "primary_goal": "healthy_tracking", "goal_label": "Toned and balanced",
+        "tagline": "Swap fat for muscle at a steady weight",
+        "summary": "Eat near maintenance, train consistently and let your body slowly trade fat for lean muscle.",
+        "outcomes": ["Calories around maintenance", "Muscle rises while fat falls", "Model tightens and tones up"],
+    },
+    "stay_fit": {
+        "label": "Fitness Tracking", "short": "Stay Fit", "icon": "heart",
+        "primary_goal": "healthy_tracking", "goal_label": "Healthy and athletic",
+        "tagline": "Track, maintain and keep your athletic edge",
+        "summary": "Focus on movement, balanced nutrition and consistency to hold a healthy, fit physique at its best.",
+        "outcomes": ["Balanced maintenance nutrition", "Daily movement and training consistency", "Model stays lean, athletic and energised"],
+    },
+}
+
+# How far each tier moves the 3D figure from the starting form toward the goal reference.
+# Bronze is exactly the starting form; Diamond is the goal reference.
+EVOLUTION_FACTORS = {"bronze": 0.0, "silver": 0.28, "gold": 0.52, "platinum": 0.78, "diamond": 1.0}
+STAGE_STEP = 0.06
+NEXT_FACTOR = {"bronze": "silver", "silver": "gold", "gold": "platinum", "platinum": "diamond", "diamond": None}
+
+
+def _current_factor(tier_id: str, stage: int) -> float:
+    base = EVOLUTION_FACTORS.get(tier_id, 0.0)
+    nxt = NEXT_FACTOR.get(tier_id)
+    cap = EVOLUTION_FACTORS[nxt] - 0.02 if nxt else 1.0
+    return _clamp(base + (max(1, stage) - 1) * STAGE_STEP, base, min(1.0, cap))
+
+START_MODS = {
+    # body fat offset, muscle offset, build override, weight multiplier
+    "lean": (-2.5, -3.5, "skinny", 0.95),
+    "average": (0.5, -1.0, None, 1.0),
+    "soft": (4.5, -2.0, "heavier", 1.0),
+    "muscular": (-2.0, 4.5, "bodybuilder", 1.02),
+}
+
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def _resolve_body_start(profile: Profile, comp: dict) -> str:
+    if profile.body_start in BODY_STARTS:
+        return profile.body_start
+    bmi = float(comp.get("bmi") or 0)
+    bf = comp.get("body_fat_pct")
+    sex = comp.get("sex_basis") or "neutral"
+    build = comp.get("build") or "athletic"
+    bf_high = {"male": 24.0, "female": 31.0}.get(sex, 27.5)
+    if build == "bodybuilder" or (profile.workout_experience == "advanced" and bmi >= 22):
+        return "muscular"
+    if build == "heavier" or (bf is not None and float(bf) >= bf_high) or bmi >= 27:
+        return "soft"
+    if build in {"skinny", "slim"} or bmi < 21.5:
+        return "lean"
+    return "average"
+
+
+def _recommended_path(profile: Profile, body_start: str) -> str:
+    goal = (profile.primary_goal or "healthy_tracking").lower()
+    if body_start == "muscular":
+        return "recomp" if goal == "fat_loss" else "stay_fit"
+    if body_start == "soft":
+        return "cut_muscular" if goal in {"fat_loss", "muscle_gain"} else "recomp"
+    if body_start == "lean":
+        return "lean_bulk" if goal == "muscle_gain" else "recomp"
+    if goal == "muscle_gain":
+        return "lean_bulk"
+    if goal == "fat_loss":
+        return "cut_muscular"
+    return "recomp"
+
+
+def _resolve_body_path(profile: Profile, body_start: str) -> str:
+    if profile.body_path in BODY_PATHS:
+        return profile.body_path
+    return _recommended_path(profile, body_start)
+
+
+def _head_start_xp(profile: Profile, body_start: str) -> tuple[int, str]:
+    base = BODY_STARTS[body_start]["head_start_xp"]
+    exp_bonus = {"beginner": 0, "intermediate": 100, "advanced": 250}.get(profile.workout_experience or "beginner", 0)
+    act_bonus = {"very_active": 50, "athlete": 100}.get(profile.activity_level or "", 0)
+    freq_bonus = 50 if (profile.training_frequency or 0) >= 5 else 0
+    total = min(600, base + exp_bonus + act_bonus + freq_bonus)
+    exp_label = {"beginner": "beginner", "intermediate": "intermediate", "advanced": "advanced"}.get(
+        profile.workout_experience or "beginner", "beginner"
+    )
+    detail = f"{BODY_STARTS[body_start]['label']} starting body · {exp_label} training background"
+    return total, detail
+
+
+def _start_figure(profile: Profile, comp: dict, body_start: str, xp_data: dict) -> dict:
+    sex = comp.get("sex_basis") or "neutral"
+    if sex not in {"male", "female"}:
+        sex = "neutral"
+    height = float(profile.height_cm or comp.get("height_cm") or (165 if sex == "female" else 175))
+    weight = float(
+        profile.current_weight_kg or xp_data.get("weight_current") or comp.get("weight_kg")
+        or (60 if sex == "female" else 74)
+    )
+    base_bf = comp.get("body_fat_pct")
+    base_mm = comp.get("muscle_mass_pct")
+    if base_bf is None:
+        base_bf = 24.0 if sex == "female" else (20.0 if sex == "neutral" else 18.0)
+    if base_mm is None:
+        base_mm = 33.0 if sex == "female" else (38.0 if sex == "neutral" else 42.0)
+    bf_off, mm_off, build_override, w_mult = START_MODS[body_start]
+    start_bf = round(_clamp(float(base_bf) + bf_off, 5.0, 55.0), 1)
+    start_mm = round(_clamp(float(base_mm) + mm_off, 18.0, 60.0), 1)
+    start_weight = round(max(35.0, weight * w_mult), 1)
+    build = build_override or comp.get("build") or "athletic"
+    return {
+        "sex": sex, "gender": profile.gender or "prefer_not_to_say",
+        "height_cm": round(height, 1), "weight_kg": start_weight,
+        "age": resolve_age(profile) or 28,
+        "body_fat_pct": start_bf, "muscle_mass_pct": start_mm, "build": build,
+    }
+
+
+def _goal_figure(profile: Profile, start: dict, body_path: str) -> dict:
+    sex = start["sex"]
+    ranges = {
+        "male": {"bf_low": 10.0, "bf_mid": 14.0, "bf_high": 20.0, "mm_ceiling": 53.0},
+        "female": {"bf_low": 18.0, "bf_mid": 23.0, "bf_high": 28.0, "mm_ceiling": 44.0},
+        "neutral": {"bf_low": 14.0, "bf_mid": 18.5, "bf_high": 24.0, "mm_ceiling": 48.0},
+    }[sex]
+    start_bf = start["body_fat_pct"]
+    start_mm = start["muscle_mass_pct"]
+    start_w = start["weight_kg"]
+    target = profile.target_weight_kg
+
+    if body_path == "lean_bulk":
+        goal_bf = _clamp(start_bf + 1.5, ranges["bf_low"] + 1.0, ranges["bf_high"])
+        goal_mm = min(ranges["mm_ceiling"], max(start_mm + 9.0, start_mm * 1.16))
+        goal_w = max(start_w * 1.08, target if (target and target > start_w) else 0.0)
+        goal_build = "bodybuilder"
+    elif body_path == "cut_muscular":
+        goal_bf = _clamp(min(start_bf - 7.0, ranges["bf_high"] - 3.0), ranges["bf_low"], ranges["bf_high"])
+        goal_mm = min(ranges["mm_ceiling"] - 2.0, start_mm + 5.0)
+        goal_w = target if (target and target < start_w) else start_w * 0.94
+        goal_build = "bodybuilder" if goal_mm >= ranges["mm_ceiling"] - 8.0 else "athletic"
+    elif body_path == "recomp":
+        goal_bf = _clamp(min(start_bf - 4.5, ranges["bf_high"] - 2.0), ranges["bf_low"] + 1.0, ranges["bf_high"])
+        goal_mm = min(ranges["mm_ceiling"] - 3.0, start_mm + 5.5)
+        goal_w = target if target else start_w
+        goal_build = "athletic"
+    else:  # stay_fit
+        goal_bf = _clamp(min(start_bf - 2.5, ranges["bf_mid"] + 1.0), ranges["bf_low"] + 1.0, ranges["bf_high"])
+        goal_mm = min(ranges["mm_ceiling"] - 4.0, start_mm + 3.0)
+        goal_w = target if target else start_w
+        goal_build = "athletic"
+
+    # The goal reference must always be a visible step forward from the starting form.
+    goal_mm = min(ranges["mm_ceiling"], max(goal_mm, start_mm + 2.5))
+    if body_path != "lean_bulk":
+        goal_bf = min(goal_bf, max(ranges["bf_low"], start_bf - 2.0))
+    goal_bf = round(_clamp(goal_bf, 5.0, 55.0), 1)
+    goal_mm = round(_clamp(goal_mm, 18.0, 60.0), 1)
+    goal_w = round(_clamp(goal_w, 35.0, 350.0), 1)
+    return {
+        "sex": sex, "gender": start["gender"], "height_cm": start["height_cm"],
+        "weight_kg": goal_w, "age": start["age"],
+        "body_fat_pct": goal_bf, "muscle_mass_pct": goal_mm, "build": goal_build,
+    }
+
+
+def _figure_at(start: dict, goal: dict, t: float, body_path: str) -> dict:
+    t = _clamp(t, 0.0, 1.0)
+    bf = round(_clamp(_lerp(start["body_fat_pct"], goal["body_fat_pct"], t), 5.0, 55.0), 1)
+    mm = round(_clamp(_lerp(start["muscle_mass_pct"], goal["muscle_mass_pct"], t), 18.0, 60.0), 1)
+    weight = round(_clamp(_lerp(start["weight_kg"], goal["weight_kg"], t), 35.0, 350.0), 1)
+    if t <= 0.02:
+        build = start["build"]
+    elif t >= 0.72:
+        build = goal["build"]
+    elif start["build"] == "heavier" and t < 0.42:
+        build = "heavier"
+    elif start["build"] == "skinny" and t < 0.42:
+        build = "slim"
+    else:
+        build = "athletic"
+    if body_path not in {"lean_bulk", "cut_muscular"} and t >= 0.72:
+        build = "athletic"
+    return {
+        "gender": start["gender"], "sex": start["sex"],
+        "height_cm": start["height_cm"], "weight_kg": weight, "age": start["age"],
+        "body_fat_pct": bf, "muscle_mass_pct": mm,
+        "muscle_mass_kg": _round(weight * mm / 100.0),
+        "fat_mass_kg": _round(weight * bf / 100.0),
+        "build": build,
+        "factor": round(t, 2),
+    }
 
 
 def _round(value, digits: int = 1):
@@ -303,7 +539,26 @@ def build_evolution(db: Session, user: User, today: date | None = None) -> dict:
     targets = calculate_targets(profile)
     comp = calculate_composition(profile)
     xp_data = compute_xp(db, user, profile, targets, today)
-    xp = xp_data["xp"]
+    earned_xp = xp_data["xp"]
+
+    body_start = _resolve_body_start(profile, comp)
+    auto_start = profile.body_start not in BODY_STARTS
+    body_path = _resolve_body_path(profile, body_start)
+    auto_path = profile.body_path not in BODY_PATHS
+    start_meta = BODY_STARTS[body_start]
+    path_meta = BODY_PATHS[body_path]
+
+    # ---- Starting-form head start (existing athletes begin above Bronze, never at the goal) ----
+    head_start_xp, head_detail = _head_start_xp(profile, body_start)
+    xp_data["breakdown"].append({
+        "key": "head_start", "label": "Starting form head start", "xp": int(head_start_xp), "max": 600,
+        "icon": "award", "detail": head_detail,
+        "hint": "Granted from your starting body type, experience and training frequency.",
+    })
+    xp = int(sum(item["xp"] for item in xp_data["breakdown"]))
+    xp_data["xp"] = xp
+    xp_data["earned_xp"] = earned_xp
+    xp_data["head_start_xp"] = head_start_xp
 
     tier_index, tier, next_tier, ceiling = _tier_for_xp(xp)
     floor = tier["min_xp"]
@@ -311,72 +566,66 @@ def build_evolution(db: Session, user: User, today: date | None = None) -> dict:
     progress = _clamp((xp - floor) / span, 0.0, 1.0)
     stage = min(3, 1 + int(progress * 3))
     rank = tier_index * 3 + stage
+    start_tier_index, start_tier, _, _ = _tier_for_xp(head_start_xp)
 
-    # ---- Evolved 3D avatar parameters ----
+    # ---- Starting figure -> Diamond goal reference -> current evolved figure ----
+    start_fig = _start_figure(profile, comp, body_start, xp_data)
+    goal_fig = _goal_figure(profile, start_fig, body_path)
+    current_t = _current_factor(tier["id"], stage)
+    current_fig = _figure_at(start_fig, goal_fig, current_t, body_path)
+    start_avatar = _figure_at(start_fig, goal_fig, 0.0, body_path)
+
     goal = (profile.primary_goal or "healthy_tracking").lower()
-    goal_mult = {"muscle_gain": 1.25, "fat_loss": 1.05}.get(goal, 0.9)
+    goal_label = GOAL_LABELS.get(goal, "Healthy Fitness Tracking")
 
-    base_bf = comp.get("body_fat_pct")
-    base_mm = comp.get("muscle_mass_pct")
-    if base_bf is None:
-        base_bf = 24.0 if comp.get("sex_basis") == "female" else 18.0
-    if base_mm is None:
-        base_mm = 33.0 if comp.get("sex_basis") == "female" else 42.0
-
-    muscle_boost = round(tier["muscle_boost"] * goal_mult, 1)
-    fat_boost = round(tier["fat_boost"] * goal_mult, 1)
-    evolved_bf = round(_clamp(float(base_bf) - fat_boost, 6.0, 55.0), 1)
-    evolved_mm = round(_clamp(float(base_mm) + muscle_boost, 18.0, 60.0), 1)
-
-    base_build = comp.get("build") or "athletic"
-    evolved_build = base_build
-    if tier_index >= 1 and base_build in {"skinny", "slim"}:
-        evolved_build = "athletic"
-    if tier_index >= 2 and base_build == "heavier":
-        evolved_build = "athletic"
-    if tier_index >= 3 and goal == "muscle_gain":
-        evolved_build = "bodybuilder"
-
-    height_cm = _round(profile.height_cm or comp.get("height_cm") or (165 if comp.get("sex_basis") == "female" else 175))
-    weight_kg = _round(profile.current_weight_kg or xp_data["weight_current"] or comp.get("weight_kg") or (60 if comp.get("sex_basis") == "female" else 74))
-    age = resolve_age(profile) or 28
-    sex_basis = comp.get("sex_basis") or "neutral"
-    if sex_basis not in {"male", "female"}:
-        sex_basis = "neutral"
+    upgrades = {
+        "muscle_gain_pct": round(current_fig["muscle_mass_pct"] - start_fig["muscle_mass_pct"], 1),
+        "fat_loss_pct": round(start_fig["body_fat_pct"] - current_fig["body_fat_pct"], 1),
+        "muscle_gain_kg": _round(current_fig["weight_kg"] * (current_fig["muscle_mass_pct"] - start_fig["muscle_mass_pct"]) / 100.0),
+        "fat_loss_kg": _round(start_fig["weight_kg"] * start_fig["body_fat_pct"] / 100.0 - current_fig["weight_kg"] * current_fig["body_fat_pct"] / 100.0),
+        "weight_change_kg": _round(current_fig["weight_kg"] - start_fig["weight_kg"]),
+        "tier_boost": {"muscle": tier["muscle_boost"], "fat": tier["fat_boost"]},
+        "goal_muscle_gain_pct": round(goal_fig["muscle_mass_pct"] - start_fig["muscle_mass_pct"], 1),
+        "goal_fat_loss_pct": round(start_fig["body_fat_pct"] - goal_fig["body_fat_pct"], 1),
+        "goal_weight_change_kg": _round(goal_fig["weight_kg"] - start_fig["weight_kg"]),
+    }
 
     avatar = {
         "gender": profile.gender or "prefer_not_to_say",
-        "sex": sex_basis,
-        "height_cm": height_cm,
-        "weight_kg": weight_kg,
-        "age": age,
-        "body_fat_pct": evolved_bf,
-        "muscle_mass_pct": evolved_mm,
-        "muscle_mass_kg": _round(weight_kg * evolved_mm / 100.0),
-        "fat_mass_kg": _round(weight_kg * evolved_bf / 100.0),
-        "build": evolved_build,
+        "sex": start_fig["sex"],
+        "height_cm": start_fig["height_cm"],
+        "weight_kg": current_fig["weight_kg"],
+        "age": start_fig["age"],
+        "body_fat_pct": current_fig["body_fat_pct"],
+        "muscle_mass_pct": current_fig["muscle_mass_pct"],
+        "muscle_mass_kg": current_fig["muscle_mass_kg"],
+        "fat_mass_kg": current_fig["fat_mass_kg"],
+        "build": current_fig["build"],
         "goal": goal,
+        "body_start": body_start,
+        "body_path": body_path,
         "tier": tier["id"],
         "tier_index": tier_index,
         "stage": stage,
         "rank": rank,
         "base": {
-            "body_fat_pct": _round(base_bf),
-            "muscle_mass_pct": _round(base_mm),
-            "muscle_mass_kg": _round(weight_kg * float(base_mm) / 100.0),
-            "fat_mass_kg": _round(weight_kg * float(base_bf) / 100.0),
-            "build": base_build,
+            "body_fat_pct": start_avatar["body_fat_pct"],
+            "muscle_mass_pct": start_avatar["muscle_mass_pct"],
+            "muscle_mass_kg": start_avatar["muscle_mass_kg"],
+            "fat_mass_kg": start_avatar["fat_mass_kg"],
+            "weight_kg": start_avatar["weight_kg"],
+            "build": start_avatar["build"],
         },
-        "upgrades": {
-            "muscle_gain_pct": round(evolved_mm - float(base_mm), 1),
-            "fat_loss_pct": round(float(base_bf) - evolved_bf, 1),
-            "muscle_gain_kg": _round(weight_kg * (evolved_mm - float(base_mm)) / 100.0),
-            "fat_loss_kg": _round(weight_kg * (float(base_bf) - evolved_bf) / 100.0),
-            "tier_boost": {
-                "muscle": tier["muscle_boost"],
-                "fat": tier["fat_boost"],
-            },
+        "goal_avatar": {
+            "body_fat_pct": goal_fig["body_fat_pct"],
+            "muscle_mass_pct": goal_fig["muscle_mass_pct"],
+            "muscle_mass_kg": _round(goal_fig["weight_kg"] * goal_fig["muscle_mass_pct"] / 100.0),
+            "fat_mass_kg": _round(goal_fig["weight_kg"] * goal_fig["body_fat_pct"] / 100.0),
+            "weight_kg": goal_fig["weight_kg"],
+            "build": goal_fig["build"],
         },
+        "upgrades": upgrades,
+        "goal_progress_pct": round(current_t * 100),
     }
 
     recent = sorted(xp_data["completed_workouts"], key=lambda w: (w.date, w.id or 0), reverse=True)[:6]
@@ -385,18 +634,30 @@ def build_evolution(db: Session, user: User, today: date | None = None) -> dict:
         for w in recent
     ]
 
-    tiers_payload = [
-        {
+    tiers_payload = []
+    for i, t in enumerate(TIERS):
+        t_factor = EVOLUTION_FACTORS[t["id"]]
+        t_fig = _figure_at(start_fig, goal_fig, t_factor, body_path)
+        tiers_payload.append({
             "id": t["id"], "label": t["label"], "min_xp": t["min_xp"], "color": t["color"],
             "motto": t["motto"], "summary": t["summary"],
             "muscle_boost": t["muscle_boost"], "fat_boost": t["fat_boost"],
             "reached": xp >= t["min_xp"], "current": i == tier_index,
-        }
-        for i, t in enumerate(TIERS)
-    ]
+            "avatar": {
+                "body_fat_pct": t_fig["body_fat_pct"],
+                "muscle_mass_pct": t_fig["muscle_mass_pct"],
+                "weight_kg": t_fig["weight_kg"],
+                "build": t_fig["build"],
+                "muscle_mass_kg": t_fig["muscle_mass_kg"],
+                "fat_mass_kg": t_fig["fat_mass_kg"],
+            },
+        })
+
+    recommended_path = _recommended_path(profile, body_start)
 
     return {
         "xp": xp,
+        "earned_xp": earned_xp,
         "window_days": WINDOW_DAYS,
         "tier": {
             "id": tier["id"], "label": tier["label"], "index": tier_index,
@@ -405,6 +666,10 @@ def build_evolution(db: Session, user: User, today: date | None = None) -> dict:
             "xp_into_tier": xp - floor, "xp_span": span,
             "progress_pct": round(progress * 100),
         },
+        "start_tier": {
+            "id": start_tier["id"], "label": start_tier["label"], "index": start_tier_index,
+            "xp": head_start_xp,
+        },
         "next_tier": ({
             "id": next_tier["id"], "label": next_tier["label"], "min_xp": next_tier["min_xp"],
             "xp_needed": max(0, next_tier["min_xp"] - xp),
@@ -412,6 +677,40 @@ def build_evolution(db: Session, user: User, today: date | None = None) -> dict:
         } if next_tier else None),
         "tiers": tiers_payload,
         "avatar": avatar,
+        "body_start": {
+            "id": body_start, "label": start_meta["label"], "tagline": start_meta["tagline"],
+            "summary": start_meta["summary"], "icon": start_meta["icon"],
+            "auto_detected": auto_start,
+            "head_start_xp": head_start_xp,
+            "options": [
+                {"id": k, "label": m["label"], "tagline": m["tagline"], "icon": m["icon"], "detected": k == body_start}
+                for k, m in BODY_STARTS.items()
+            ],
+        },
+        "body_path": {
+            "id": body_path, "label": path_meta["label"], "short": path_meta["short"], "icon": path_meta["icon"],
+            "tagline": path_meta["tagline"], "summary": path_meta["summary"], "outcomes": path_meta["outcomes"],
+            "goal_label": path_meta["goal_label"], "primary_goal": path_meta["primary_goal"],
+            "auto_detected": auto_path,
+            "options": [
+                {
+                    "id": k, "label": m["label"], "short": m["short"], "icon": m["icon"], "tagline": m["tagline"],
+                    "selected": k == body_path, "recommended": k == recommended_path,
+                }
+                for k, m in BODY_PATHS.items()
+            ],
+        },
+        "transformation": {
+            "path_id": body_path, "path_label": path_meta["label"], "goal_label": path_meta["goal_label"],
+            "summary": path_meta["summary"], "start_label": start_meta["label"],
+            "start_weight_kg": start_avatar["weight_kg"], "goal_weight_kg": goal_fig["weight_kg"],
+            "current_weight_kg": current_fig["weight_kg"],
+            "goal_avatar": avatar["goal_avatar"], "start_avatar": avatar["base"],
+            "delta_bf_pct": upgrades["goal_fat_loss_pct"],
+            "delta_muscle_pct": upgrades["goal_muscle_gain_pct"],
+            "delta_weight_kg": upgrades["goal_weight_change_kg"],
+            "progress_pct": round(current_t * 100),
+        },
         "xp_breakdown": xp_data["breakdown"],
         "stats": {
             "current_streak": xp_data["streak"],
@@ -430,9 +729,11 @@ def build_evolution(db: Session, user: User, today: date | None = None) -> dict:
             "bmi": comp.get("bmi"),
             "weight_change_kg": xp_data["weight_change"],
             "body_fat_source": comp.get("body_fat_source"),
+            "head_start_xp": head_start_xp,
+            "earned_xp": earned_xp,
         },
         "goal": goal,
-        "goal_label": GOAL_LABELS.get(goal, "Healthy Fitness Tracking"),
+        "goal_label": goal_label,
         "next_steps": _next_steps(xp_data, tier, next_tier, xp, ceiling),
         "milestones": _milestones(xp_data, tier_index),
         "recent_workouts": recent_workouts,

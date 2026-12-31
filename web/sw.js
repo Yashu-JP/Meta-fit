@@ -1,5 +1,5 @@
 /* Meta-fit service worker — network-first for app navigation and API, cache-first for static assets. */
-const VERSION = 'metafit-v1.6.0';
+const VERSION = 'metafit-v1.7.0';
 const STATIC_CACHE = `${VERSION}-static`;
 const CORE_ASSETS = [
   '/', '/index.html', '/manifest.webmanifest',

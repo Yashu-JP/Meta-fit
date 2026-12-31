@@ -36,6 +36,8 @@ ALLOWED_ACTIVITY = {"sedentary", "lightly_active", "moderately_active", "very_ac
 ALLOWED_BUILDS = {"skinny", "slim", "athletic", "bodybuilder", "heavier"}
 ALLOWED_EXPERIENCE = {"beginner", "intermediate", "advanced"}
 ALLOWED_TIMES = {"early_morning", "morning", "afternoon", "evening", "flexible"}
+ALLOWED_BODY_STARTS = {"lean", "average", "soft", "muscular"}
+ALLOWED_BODY_PATHS = {"lean_bulk", "cut_muscular", "recomp", "stay_fit"}
 
 
 class OnboardingPayload(BaseModel):
@@ -52,6 +54,8 @@ class OnboardingPayload(BaseModel):
     body_fat_pct: float | None = None
     muscle_mass_pct: float | None = None
     body_build: str | None = None
+    body_start: str | None = None
+    body_path: str | None = None
     units: str = "metric"
     calorie_intake: float | None = None
     maintenance_calories: float | None = None
@@ -79,6 +83,8 @@ class ProfileUpdate(BaseModel):
     body_fat_pct: float | None = None
     muscle_mass_pct: float | None = None
     body_build: str | None = None
+    body_start: str | None = None
+    body_path: str | None = None
     units: str | None = None
     calorie_intake: float | None = None
     maintenance_calories: float | None = None
@@ -146,6 +152,10 @@ def _apply_common(profile: Profile, payload: dict) -> dict:
             errors["muscle_mass_pct"] = "Enter a muscle mass percentage between 18 and 60."
     if payload.get("body_build") is not None and payload["body_build"] not in ALLOWED_BUILDS:
         errors["body_build"] = "Choose a valid body build preset."
+    if payload.get("body_start") is not None and payload["body_start"] not in ALLOWED_BODY_STARTS:
+        errors["body_start"] = "Choose a valid starting body type."
+    if payload.get("body_path") is not None and payload["body_path"] not in ALLOWED_BODY_PATHS:
+        errors["body_path"] = "Choose a valid transformation path."
     if payload.get("date_of_birth"):
         try:
             dob = datetime.strptime(payload["date_of_birth"], "%Y-%m-%d").date()
@@ -243,6 +253,10 @@ def complete_onboarding(payload: OnboardingPayload, user: User = Depends(get_cur
         profile.muscle_mass_pct = round(float(data["muscle_mass_pct"]), 1)
     if data.get("body_build") in ALLOWED_BUILDS:
         profile.body_build = data["body_build"]
+    if data.get("body_start") in ALLOWED_BODY_STARTS:
+        profile.body_start = data["body_start"]
+    if data.get("body_path") in ALLOWED_BODY_PATHS:
+        profile.body_path = data["body_path"]
     profile.step_goal = int(data.get("step_goal") or 8000)
     profile.water_goal_ml = int(data.get("water_goal_ml") or 2500)
     profile.weekly_workout_target = int(data.get("training_frequency") or 4)
@@ -276,6 +290,10 @@ def update_profile(payload: ProfileUpdate, user: User = Depends(get_current_user
             profile.muscle_mass_pct = round(float(value), 1) if value is not None else None
         elif field == "body_build":
             profile.body_build = value if value in ALLOWED_BUILDS else None
+        elif field == "body_start":
+            profile.body_start = value if value in ALLOWED_BODY_STARTS else None
+        elif field == "body_path":
+            profile.body_path = value if value in ALLOWED_BODY_PATHS else None
         elif field in {"mobile", "occupation", "gender"}:
             setattr(profile, field, (value or "").strip() or None)
         elif field in {"full_name", "email"}:

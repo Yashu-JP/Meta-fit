@@ -59,6 +59,8 @@ _ADDITIVE_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("body_fat_pct", "FLOAT"),
         ("muscle_mass_pct", "FLOAT"),
         ("body_build", "VARCHAR(32)"),
+        ("body_start", "VARCHAR(24)"),
+        ("body_path", "VARCHAR(24)"),
         ("body_photo_url", "TEXT"),
     ],
 }

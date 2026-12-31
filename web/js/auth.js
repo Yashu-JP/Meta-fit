@@ -17,7 +17,7 @@ function passwordStrength(value) {
   return ['Strong', 'strong'];
 }
 import { icon, logoSvg } from './icons.js';
-import { estimateComposition, mountMiniAvatar3D } from './anatomy3d.js';
+import { estimateComposition, mountMiniAvatar3D, bodyGlyph, glyphKindFor } from './anatomy3d.js';
 
 // ---------------------------------------------------------------------------
 // Legal content
@@ -253,6 +253,45 @@ const ACTIVITY_FACTOR = { sedentary: 1.2, lightly_active: 1.375, moderately_acti
 
 const BUILD_LABELS = { skinny: 'Skinny', slim: 'Slim', athletic: 'Athletic', bodybuilder: 'Muscular', heavier: 'Heavier' };
 
+const BODY_STARTS = [
+  { id: 'lean', label: 'Lean', tagline: 'Low fat, lighter frame', summary: 'A lighter frame with little mass to spare. Building strength and adding healthy size is the fastest way to reshape your model.', color: '#7E9A8B' },
+  { id: 'average', label: 'Average', tagline: 'Untrained baseline', summary: 'A balanced everyday frame with room to add muscle and tighten up. Consistency will visibly change your shape.', color: '#9A86A8' },
+  { id: 'soft', label: 'Soft', tagline: 'Higher body fat', summary: 'Extra softness sits around the waist and chest. Fat loss with muscle retention gives the most dramatic transformation.', color: '#C98A6B' },
+  { id: 'muscular', label: 'Muscular', tagline: 'Already training', summary: 'You already carry a strength base. Your evolution refines that foundation toward your peak athletic form.', color: '#B58A4C' },
+];
+
+const PATH_META = {
+  lean_bulk: {
+    icon: 'trendingUp', primary_goal: 'muscle_gain', primaryLabel: 'Muscle Gain', goalGlyph: 'muscular', accent: '#C98A5B',
+    label: 'Lean to Bulk', tagline: 'Add size and strength to a lighter frame',
+    summary: 'A controlled calorie surplus with progressive lifting adds visible muscle across shoulders, chest and arms.',
+    outcomes: ['Higher daily calories and protein', 'Shoulders, chest and arms gain size', 'Model becomes broader and stronger'],
+    goalLabel: 'Muscular bulk',
+  },
+  cut_muscular: {
+    icon: 'flame', primary_goal: 'fat_loss', primaryLabel: 'Fat Loss', goalGlyph: 'muscular', accent: '#C97A5A',
+    label: 'Bulk to Muscular', tagline: 'Strip body fat and reveal the muscle underneath',
+    summary: 'A steady calorie deficit with high protein burns fat while protecting muscle, revealing a leaner, defined frame.',
+    outcomes: ['Moderate calorie deficit', 'Body fat drops and the waist narrows', 'Model becomes leaner and more defined'],
+    goalLabel: 'Lean and defined',
+  },
+  recomp: {
+    icon: 'refresh', primary_goal: 'healthy_tracking', primaryLabel: 'Healthy Tracking', goalGlyph: 'athletic', accent: '#7E9A74',
+    label: 'Recomposition', tagline: 'Swap fat for muscle at a steady weight',
+    summary: 'Eat near maintenance, train consistently and let your body slowly trade fat for lean muscle.',
+    outcomes: ['Calories around maintenance', 'Muscle rises while fat falls', 'Model tightens and tones up'],
+    goalLabel: 'Toned and balanced',
+  },
+  stay_fit: {
+    icon: 'heart', primary_goal: 'healthy_tracking', primaryLabel: 'Healthy Tracking', goalGlyph: 'athletic', accent: '#8A7AA6',
+    label: 'Fitness Tracking', tagline: 'Track, maintain and keep your athletic edge',
+    summary: 'Focus on movement, balanced nutrition and consistency to hold a healthy, fit physique at its best.',
+    outcomes: ['Balanced maintenance nutrition', 'Daily movement and training consistency', 'Model stays lean, athletic and energised'],
+    goalLabel: 'Healthy and athletic',
+  },
+};
+const TIER_LADDER = [['bronze', 'Bronze', 0], ['silver', 'Silver', 250], ['gold', 'Gold', 600], ['platinum', 'Platinum', 1050], ['diamond', 'Diamond', 1550]];
+
 export async function renderOnboarding(page, ctx = {}) {
   const user = state.user || {};
   let profile = null;
@@ -268,6 +307,9 @@ export async function renderOnboarding(page, ctx = {}) {
     gender: initial.gender || '',
     height_cm: initial.height_cm || null,
     current_weight_kg: initial.current_weight_kg || null,
+    body_fat_pct: initial.body_fat_pct ?? '',
+    body_start: initial.body_start || '',
+    body_path: initial.body_path || '',
     units: initial.units || 'metric',
     target_weight_kg: initial.target_weight_kg || null,
     activity_level: initial.activity_level || 'moderately_active',
@@ -282,6 +324,7 @@ export async function renderOnboarding(page, ctx = {}) {
     calorie_target: initial.calorie_target || '',
   };
   let step = 1;
+  let previewMode = 'start';
   let autoCalories = !(initial.calorie_intake && initial.maintenance_calories && initial.calorie_target);
   let avatarFile = null;
   let avatarPreview = user.avatar_url || null;
@@ -310,6 +353,54 @@ export async function renderOnboarding(page, ctx = {}) {
     return 30;
   };
   const modelGender = () => form.gender || 'prefer_not_to_say';
+  const bodyFatValue = () => (form.body_fat_pct === '' || form.body_fat_pct == null ? null : Number(form.body_fat_pct));
+  const measure = () => ({
+    gender: modelGender(),
+    heightCm: form.height_cm || (form.gender === 'female' ? 165 : 175),
+    weightKg: form.current_weight_kg || (form.gender === 'female' ? 60 : 74),
+    age: ageNumber(),
+    bodyFatPct: bodyFatValue(),
+    targetWeightKg: form.target_weight_kg || null,
+  });
+
+  function baseComp() {
+    return estimateComposition({ ...measure(), goal: form.primary_goal || 'healthy_tracking' });
+  }
+
+  function detectBodyStart() {
+    const comp = baseComp();
+    const bf = comp.body_fat_pct; const bmi = comp.bmi; const build = comp.build;
+    const bfHigh = comp.sex === 'female' ? 31 : comp.sex === 'neutral' ? 27.5 : 24;
+    if (build === 'bodybuilder' || (form.workout_experience === 'advanced' && bmi >= 22)) return 'muscular';
+    if (build === 'heavier' || (bf != null && bf >= bfHigh) || bmi >= 27) return 'soft';
+    if (build === 'skinny' || build === 'slim' || bmi < 21.5) return 'lean';
+    return 'average';
+  }
+  const activeBodyStart = () => (BODY_STARTS.some((s) => s.id === form.body_start) ? form.body_start : detectBodyStart());
+
+  function recommendedPath(bodyStart = activeBodyStart()) {
+    const goal = form.primary_goal || 'healthy_tracking';
+    if (bodyStart === 'muscular') return goal === 'fat_loss' ? 'recomp' : 'stay_fit';
+    if (bodyStart === 'soft') return (goal === 'fat_loss' || goal === 'muscle_gain') ? 'cut_muscular' : 'recomp';
+    if (bodyStart === 'lean') return goal === 'muscle_gain' ? 'lean_bulk' : 'recomp';
+    if (goal === 'muscle_gain') return 'lean_bulk';
+    if (goal === 'fat_loss') return 'cut_muscular';
+    return 'recomp';
+  }
+  const activeBodyPath = () => (PATH_META[form.body_path] ? form.body_path : recommendedPath());
+
+  function startTier() {
+    const start = activeBodyStart();
+    const base = { lean: 0, average: 50, soft: 0, muscular: 250 }[start] || 0;
+    const exp = { beginner: 0, intermediate: 100, advanced: 250 }[form.workout_experience] || 0;
+    const act = { very_active: 50, athlete: 100 }[form.activity_level] || 0;
+    const freq = Number(form.training_frequency) >= 5 ? 50 : 0;
+    const xp = Math.min(600, base + exp + act + freq);
+    let tier = TIER_LADDER[0];
+    let idx = 0;
+    TIER_LADDER.forEach((t, i) => { if (xp >= t[2]) { tier = t; idx = i; } });
+    return { xp, id: tier[0], label: tier[1], index: idx };
+  }
 
   function estimateTargets({ write = true } = {}) {
     const w = Number(form.current_weight_kg) || 70; const h = Number(form.height_cm) || 170; const age = ageNumber();
@@ -347,6 +438,8 @@ export async function renderOnboarding(page, ctx = {}) {
       if (!form.date_of_birth && (form.age === '' || form.age == null)) errors.age = 'Enter your age or date of birth.';
       else { const a = ageNumber(); if (!(a >= 13 && a <= 100)) errors.age = 'Age must be between 13 and 100.'; }
       if (form.date_of_birth && form.date_of_birth >= todayISO()) errors.date_of_birth = 'Date of birth must be in the past.';
+      if (form.body_fat_pct !== '' && form.body_fat_pct != null && !(Number(form.body_fat_pct) >= 3 && Number(form.body_fat_pct) <= 70)) errors.body_fat_pct = 'Body fat percentage must be between 3 and 70.';
+      if (!BODY_STARTS.some((s) => s.id === activeBodyStart())) errors.body_start = 'Choose your starting body structure.';
     }
     if (s === 2) {
       if (!(form.target_weight_kg >= 30 && form.target_weight_kg <= 350)) errors.target_weight_kg = 'Enter a realistic target weight.';
@@ -357,7 +450,7 @@ export async function renderOnboarding(page, ctx = {}) {
       if (!(Number(form.maintenance_calories) >= 700 && Number(form.maintenance_calories) <= 10000)) errors.maintenance_calories = 'Enter a maintenance value between 700 and 10,000 kcal.';
       if (!(Number(form.calorie_target) >= 700 && Number(form.calorie_target) <= 8000)) errors.calorie_target = 'Enter a target between 700 and 8,000 kcal.';
     }
-    if (s === 3 && !GOALS.some((g) => g.id === form.primary_goal)) errors.primary_goal = 'Choose one primary goal to continue.';
+    if (s === 3 && !PATH_META[activeBodyPath()]) errors.body_path = 'Choose the goal path you want your 3D model to evolve toward.';
     return errors;
   }
   function applyErrors(errors) {
@@ -386,28 +479,45 @@ export async function renderOnboarding(page, ctx = {}) {
 
   function currentComp() {
     return estimateComposition({
-      gender: modelGender(),
-      heightCm: form.height_cm || (form.gender === 'female' ? 165 : 175),
-      weightKg: form.current_weight_kg || (form.gender === 'female' ? 60 : 74),
-      age: ageNumber(),
+      ...measure(),
       goal: form.primary_goal || 'healthy_tracking',
-      targetWeightKg: form.target_weight_kg || null,
+      bodyStart: activeBodyStart(),
+      bodyPath: activeBodyPath(),
     });
   }
 
   function avatarParams() {
     const comp = currentComp();
+    const m = measure();
+    if (previewMode === 'goal') {
+      const proj = comp.goal_projection;
+      return {
+        gender: modelGender(),
+        heightCm: m.heightCm,
+        weightKg: proj.weight_kg,
+        bodyFatPct: proj.body_fat_pct,
+        muscleMassPct: proj.muscle_mass_pct,
+        age: m.age,
+        build: proj.build || 'athletic',
+        goal: form.primary_goal || 'healthy_tracking',
+        targetWeightKg: form.target_weight_kg || null,
+        tier: 'diamond',
+        layer: 'surface',
+        autoRotate: true,
+      };
+    }
+    const st = startTier();
     return {
       gender: modelGender(),
-      heightCm: form.height_cm || (form.gender === 'female' ? 165 : 175),
-      weightKg: form.current_weight_kg || (form.gender === 'female' ? 60 : 74),
+      heightCm: m.heightCm,
+      weightKg: m.weightKg,
       bodyFatPct: comp.body_fat_pct,
       muscleMassPct: comp.muscle_mass_pct,
-      age: ageNumber(),
+      age: m.age,
       build: comp.build || 'athletic',
       goal: form.primary_goal || 'healthy_tracking',
       targetWeightKg: form.target_weight_kg || null,
-      tier: 'bronze',
+      tier: st.id,
       layer: 'surface',
       autoRotate: true,
     };
@@ -431,49 +541,69 @@ export async function renderOnboarding(page, ctx = {}) {
   function previewListHtml() {
     const d = derived();
     const comp = currentComp();
+    const proj = comp.goal_projection;
+    const startMeta = BODY_STARTS.find((s) => s.id === activeBodyStart()) || BODY_STARTS[1];
     const effectiveBf = comp.body_fat_pct;
     const effectiveMm = comp.muscle_mass_pct;
     const effectiveBuild = comp.build || 'athletic';
     return `
-      <div><dt>Body fat <em class="ob-auto-tag">auto</em></dt><dd>${effectiveBf != null ? `${effectiveBf}%` : '—'}</dd></div>
+      <div><dt>Starting structure <em class="ob-auto-tag">${form.body_start ? 'chosen' : 'auto'}</em></dt><dd>${escapeHtml(startMeta.label)}</dd></div>
+      <div><dt>Starting body fat</dt><dd>${effectiveBf != null ? `${effectiveBf}%` : '—'}</dd></div>
       <div><dt>Muscle mass</dt><dd>${effectiveMm != null ? `${effectiveMm}%` : '—'}${comp.muscle_mass_kg != null ? ` · ${comp.muscle_mass_kg} kg` : ''}</dd></div>
       <div><dt>3D body build</dt><dd>${escapeHtml(BUILD_LABELS[effectiveBuild] || effectiveBuild)}</dd></div>
-      <div><dt>BMI</dt><dd>${comp.bmi != null ? `${comp.bmi} · ${escapeHtml(comp.bmi_category || '')}` : '—'}</dd></div>
+      <div class="ob-goal-row"><dt>Diamond goal shape</dt><dd>${proj.body_fat_pct}% BF · ${proj.muscle_mass_pct}% muscle</dd></div>
+      <div><dt>BMI</dt><dd>${comp.bmi != null ? `${comp.bmi}` : '—'}</dd></div>
       <div><dt>Daily calorie target</dt><dd>${form.calorie_target ? `${Number(form.calorie_target).toLocaleString()} kcal` : '—'}</dd></div>
-      <div><dt>Protein target</dt><dd>${form.current_weight_kg ? `${d.protein} g` : '—'}</dd></div>
-      <div><dt>Daily step goal</dt><dd>${Number(form.step_goal || 0).toLocaleString()}</dd></div>`;
+      <div><dt>Protein target</dt><dd>${form.current_weight_kg ? `${d.protein} g` : '—'}</dd></div>`;
   }
 
   function previewMarkup() {
-    const goal = GOALS.find((g) => g.id === form.primary_goal);
+    const st = startTier();
+    const startMeta = BODY_STARTS.find((s) => s.id === activeBodyStart()) || BODY_STARTS[1];
+    const path = PATH_META[activeBodyPath()];
+    const goalMode = previewMode === 'goal';
     return `<aside class="ob-preview card">
       <div class="ob-preview-head">
         <span class="eyebrow">Live 3D Model</span>
         <span class="chip ob-auto-chip">${icon('sparkles', 12)} Auto-derived</span>
       </div>
+      <div class="ob-preview-modes" role="group" aria-label="3D preview mode">
+        <button type="button" class="ob-mode-btn ${goalMode ? '' : 'active'}" data-preview-mode="start" aria-pressed="${goalMode ? 'false' : 'true'}">${icon('body', 13)} Starting form</button>
+        <button type="button" class="ob-mode-btn ${goalMode ? 'active' : ''}" data-preview-mode="goal" aria-pressed="${goalMode ? 'true' : 'false'}">${icon('sparkles', 13)} Goal reference</button>
+      </div>
       <div class="ob-3d-stage" id="ob-3d-host"></div>
-      <p class="ob-stage-hint">${icon('rotate', 13)} Drag to rotate 360° · updates live as you type</p>
+      <p class="ob-stage-hint" id="ob-stage-hint">${icon('rotate', 13)} ${goalMode ? `Diamond goal · ${escapeHtml(path.goalLabel)}` : 'Drag to rotate 360° · updates live as you type'}</p>
       <div class="ob-person">
         ${avatarPreview ? `<span class="avatar ob-avatar"><img src="${escapeHtml(avatarPreview)}" alt=""></span>` : `<span class="avatar ob-avatar">${escapeHtml(initialsOf(form.full_name || 'Meta Fit'))}</span>`}
         <div class="ob-person-copy"><strong>${escapeHtml(form.full_name || 'Your profile')}</strong><small>${escapeHtml(user.email || form.email || '')}</small></div>
-        <span class="ob-tier-starter">${icon('award', 13)} Bronze start</span>
+        <span class="ob-tier-starter ${goalMode ? 'goal' : ''}" id="ob-tier-badge">${icon(goalMode ? 'sparkles' : 'award', 13)} ${goalMode ? 'Diamond goal' : `${st.label} start`}</span>
       </div>
-      <div class="ob-preview-goal ${goal ? '' : 'empty'}">
-        <span class="ob-pg-icon">${icon(goal?.icon || 'target', 20)}</span>
-        <div><small>Primary goal</small><strong>${goal ? goal.title : 'Not chosen yet'}</strong></div>
+      <div class="ob-preview-path">
+        <span class="ob-path-glyph start" style="color:${startMeta.color}">${bodyGlyph(activeBodyStart())}</span>
+        <span class="ob-path-line">${icon('arrowRight', 14)}</span>
+        <span class="ob-path-glyph goal">${bodyGlyph(path.goalGlyph)}</span>
+        <div class="ob-path-copy"><small>${form.body_path ? 'Chosen path' : 'Auto-recommended path'}</small><strong>${escapeHtml(path.label)}</strong><span>${icon('target', 11)} Diamond goal: ${escapeHtml(path.goalLabel)}</span></div>
       </div>
-      <dl class="ob-preview-list">${previewListHtml()}</dl>
-      <p class="ob-preview-note">${icon('info', 14)} Your body composition is calculated automatically from your profile. Your 3D figure evolves from Bronze upward as you complete workouts and log meals.</p>
+      <dl class="ob-preview-list" id="ob-preview-list">${previewListHtml()}</dl>
+      <p class="ob-preview-note" id="ob-preview-note">${icon('info', 14)} Your body composition is calculated from your profile. Your 3D figure starts at ${escapeHtml(st.label)} and evolves toward its Diamond goal as you complete workouts and log meals.</p>
     </aside>`;
   }
 
   function step1Markup() {
     const g = GENDERS.map(([v, l]) => `<option value="${v}" ${form.gender === v ? 'selected' : ''}>${l}</option>`).join('');
+    const bodyStart = activeBodyStart();
+    const startMeta = BODY_STARTS.find((s) => s.id === bodyStart) || BODY_STARTS[1];
+    const startCards = BODY_STARTS.map((s) => `<button type="button" class="ob-start-card ${bodyStart === s.id ? 'selected' : ''}" data-body-start="${s.id}" role="radio" aria-checked="${bodyStart === s.id ? 'true' : 'false'}" style="--start-color:${s.color}">
+        <span class="ob-start-glyph">${bodyGlyph(s.id)}</span>
+        <span class="ob-start-copy"><strong>${s.label}</strong><small>${s.tagline}</small></span>
+        <span class="ob-start-check">${icon('check', 12)}</span>
+        ${!form.body_start && bodyStart === s.id ? '<em class="ob-start-auto-tag">Auto</em>' : ''}
+      </button>`).join('');
     return `<div class="ob-step-panel">
       <div class="ob-heading">
         <span class="eyebrow">Step 1 · About you</span>
         <h2>Shape your starting 3D model.</h2>
-        <p>Just the basics. Your body composition and 3D figure are calculated for you — no sliders and no manual tuning.</p>
+        <p>Just the basics. Your starting body structure is detected from your details, and you can override it. No sliders and no manual tuning.</p>
       </div>
 
       <div class="ob-form-card">
@@ -493,12 +623,23 @@ export async function renderOnboarding(page, ctx = {}) {
           </div>
           <label class="field"><span class="field-label">Height (${heightLabel()})</span><input class="input" name="height_cm" type="number" inputmode="decimal" step="0.1" min="0" placeholder="${isImperial() ? 'e.g. 70' : 'e.g. 176'}" value="${dispHeight(form.height_cm)}"></label>
           <label class="field"><span class="field-label">Current weight (${weightLabel()})</span><input class="input" name="current_weight_kg" type="number" inputmode="decimal" step="0.1" min="0" placeholder="${isImperial() ? 'e.g. 165' : 'e.g. 74'}" value="${dispWeight(form.current_weight_kg)}"></label>
+          <label class="field"><span class="field-label">Body fat % <em class="optional">optional · if known</em></span><input class="input" name="body_fat_pct" type="number" inputmode="decimal" step="0.1" min="3" max="70" placeholder="Auto-estimated" value="${escapeHtml(String(form.body_fat_pct ?? ''))}"></label>
+          <div class="field ob-bf-hint"><span class="field-label">Why this helps</span><span class="field-hint">${icon('info', 13)} Enter a measured body fat % if you have one. Otherwise we estimate it from height, weight, age and gender.</span></div>
         </div>
+      </div>
+
+      <div class="ob-structure" id="ob-structure">
+        <div class="ob-structure-head">
+          <div class="ob-structure-title"><span class="ob-structure-icon">${icon('body', 17)}</span><div><strong>Starting body structure</strong><span>Auto-detected from your profile. Pick the closest shape if the auto choice does not match you.</span></div></div>
+          <button type="button" class="ob-auto-btn ${form.body_start ? '' : 'active'}" id="ob-start-auto">${icon('cpu', 13)} Auto-detect</button>
+        </div>
+        <div class="ob-start-grid" role="radiogroup" aria-label="Starting body structure">${startCards}</div>
+        <p class="ob-structure-note">${icon('info', 13)} <span id="ob-start-summary">${escapeHtml(startMeta.summary)}</span></p>
       </div>
 
       <div class="ob-auto-strip">
         <span class="ob-auto-icon">${icon('cpu', 17)}</span>
-        <div><strong>Calculated automatically</strong><span>Body fat %, muscle mass, build and BMI are derived from your height, weight, age and gender — then your 3D model evolves with your tracked records.</span></div>
+        <div><strong>Calculated automatically</strong><span>Body fat %, muscle mass, build and BMI are derived from your profile — then your 3D model evolves with your tracked records toward its Diamond goal.</span></div>
       </div>
 
       <div class="ob-photo">
@@ -558,31 +699,46 @@ export async function renderOnboarding(page, ctx = {}) {
 
   function step3Markup() {
     const d = derived();
-    const goalCards = GOALS.map((g) => `<label class="goal-card ${form.primary_goal === g.id ? 'selected' : ''}">
-      <input type="radio" name="primary_goal" value="${g.id}" ${form.primary_goal === g.id ? 'checked' : ''}>
-      <span class="goal-icon">${icon(g.icon, 24)}</span>
-      <span class="goal-body"><strong>${g.title}</strong><small>${g.tagline}</small><p>${g.desc}</p><ul>${g.points.map((p) => `<li>${icon('check', 13)} ${p}</li>`).join('')}</ul></span>
+    const bodyStart = activeBodyStart();
+    const selectedPath = activeBodyPath();
+    const recommended = recommendedPath(bodyStart);
+    const st = startTier();
+    const pathCards = Object.entries(PATH_META).map(([id, p]) => `<label class="path-card ${selectedPath === id ? 'selected' : ''}" style="--path-accent:${p.accent}">
+      <input type="radio" name="body_path" value="${id}" ${selectedPath === id ? 'checked' : ''}>
+      <span class="path-art" aria-hidden="true">
+        <span class="path-glyph start">${bodyGlyph(bodyStart)}</span>
+        <span class="path-arrow">${icon('arrowRight', 14)}</span>
+        <span class="path-glyph goal">${bodyGlyph(p.goalGlyph)}</span>
+        <span class="path-goal-chip">Diamond goal</span>
+      </span>
+      <span class="path-body">
+        <span class="path-top"><span class="path-icon">${icon(p.icon, 18)}</span><strong>${p.label}</strong>${recommended === id ? '<em class="path-rec">Recommended</em>' : ''}</span>
+        <small>${p.tagline}</small>
+        <p>${p.summary}</p>
+        <ul>${p.outcomes.map((o) => `<li>${icon('check', 12)} ${o}</li>`).join('')}</ul>
+        <span class="path-focus">${icon('target', 12)} Nutrition focus: ${p.primaryLabel} · Goal shape: ${p.goalLabel}</span>
+      </span>
       <span class="goal-check">${icon('check', 14)}</span>
     </label>`).join('');
+    const ladder = TIER_LADDER.map(([, label], i) => `<span class="ob-evo-step ${i < st.index ? 'reached' : ''} ${i === st.index ? 'start' : ''}"><i></i>${label}</span>`).join('');
+    const selectedMeta = PATH_META[selectedPath];
     return `<div class="ob-step-panel">
       <div class="ob-heading">
-        <span class="eyebrow">Step 3 · Goal</span>
-        <h2>Choose what drives your evolution.</h2>
-        <p>Pick the outcome that matters most right now. You can change it later in Settings.</p>
+        <span class="eyebrow">Step 3 · Goal reference</span>
+        <h2>Choose the body you are evolving toward.</h2>
+        <p>Each path is a Diamond-tier goal reference. Your starting form, nutrition focus and 3D model update to match the path you pick.</p>
       </div>
-      <div class="goal-grid" role="radiogroup" aria-label="Primary fitness goal">${goalCards}</div>
+      <div class="path-grid" role="radiogroup" aria-label="Goal reference path">${pathCards}</div>
       <div class="ob-summary">
-        <div class="ob-summary-head"><strong>Your starting plan</strong><span class="chip chip-apricot">Deterministic estimate</span></div>
+        <div class="ob-summary-head"><strong>Your starting plan</strong><span class="chip chip-apricot">${escapeHtml(selectedMeta.label)} · ${escapeHtml(selectedMeta.primaryLabel)}</span></div>
         <div class="ob-summary-grid">
           <div><small>Daily calories</small><strong>${Number(form.calorie_target || d.target).toLocaleString()} kcal</strong><span>Target</span></div>
-          <div><small>Protein</small><strong>${d.protein} g</strong><span>${form.primary_goal === 'healthy_tracking' ? '1.4 g/kg' : '1.8 g/kg'} body weight</span></div>
+          <div><small>Protein</small><strong>${d.protein} g</strong><span>${selectedMeta.primary_goal === 'healthy_tracking' ? '1.4 g/kg' : '1.8 g/kg'} body weight</span></div>
           <div><small>Maintenance</small><strong>${Number(form.maintenance_calories || d.maintenance).toLocaleString()} kcal</strong><span>Estimated</span></div>
           <div><small>Weekly training</small><strong>${form.training_frequency} sessions</strong><span>${String(form.preferred_workout_time || '').replace('_', ' ')}</span></div>
         </div>
-        <div class="ob-evo-path" aria-label="Evolution path">
-          ${['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond'].map((t, i) => `<span class="ob-evo-step ${i === 0 ? 'start' : ''}"><i></i>${t}</span>`).join('')}
-        </div>
-        <p class="field-hint">${icon('info', 13)} You start at Bronze. Completing workouts, logging meals and hitting daily movement evolves your 3D model up the ladder. This is not medical or dietary advice.</p>
+        <div class="ob-evo-path" aria-label="Evolution path">${ladder}</div>
+        <p class="field-hint">${icon('info', 13)} <span>You start at <strong>${escapeHtml(st.label)}</strong>${st.xp ? ` with a ${st.xp} XP head start from your starting body and training background` : ''}. Completing workouts, logging meals and hitting daily movement evolves your 3D model all the way to Diamond. This is not medical or dietary advice.</span></p>
       </div>
     </div>`;
   }
@@ -618,7 +774,7 @@ export async function renderOnboarding(page, ctx = {}) {
     if (name === 'height_cm') form.height_cm = raw === '' ? null : (isImperial() ? Number(raw) * 2.54 : Number(raw));
     else if (name === 'current_weight_kg') form.current_weight_kg = raw === '' ? null : (isImperial() ? Number(raw) / 2.2046226218 : Number(raw));
     else if (name === 'target_weight_kg') form.target_weight_kg = raw === '' ? null : (isImperial() ? Number(raw) / 2.2046226218 : Number(raw));
-    else if (['age', 'training_frequency', 'step_goal', 'water_goal_ml', 'calorie_intake', 'maintenance_calories', 'calorie_target'].includes(name)) form[name] = raw === '' ? '' : Number(raw);
+    else if (['age', 'body_fat_pct', 'training_frequency', 'step_goal', 'water_goal_ml', 'calorie_intake', 'maintenance_calories', 'calorie_target'].includes(name)) form[name] = raw === '' ? '' : Number(raw);
     else form[name] = raw;
     if (['calorie_intake', 'maintenance_calories', 'calorie_target'].includes(name)) autoCalories = false;
   }
@@ -628,6 +784,26 @@ export async function renderOnboarding(page, ctx = {}) {
     page.querySelectorAll('[data-units]').forEach((b) => b.addEventListener('click', () => {
       if (form.units === b.dataset.units) return;
       form.units = b.dataset.units; render();
+    }));
+    page.querySelectorAll('[data-body-start]').forEach((btn) => btn.addEventListener('click', () => {
+      if (form.body_start === btn.dataset.bodyStart) return;
+      form.body_start = btn.dataset.bodyStart;
+      render();
+    }));
+    page.querySelector('#ob-start-auto')?.addEventListener('click', () => {
+      if (!form.body_start) return;
+      form.body_start = '';
+      render();
+    });
+    page.querySelectorAll('[data-preview-mode]').forEach((btn) => btn.addEventListener('click', () => {
+      previewMode = btn.dataset.previewMode === 'goal' ? 'goal' : 'start';
+      page.querySelectorAll('[data-preview-mode]').forEach((b) => {
+        const on = b.dataset.previewMode === previewMode;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      refreshPreviewForMode();
+      syncPreview3D();
     }));
     page.querySelectorAll('[data-ob-days]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -645,7 +821,16 @@ export async function renderOnboarding(page, ctx = {}) {
     page.querySelectorAll('input[name], select[name]').forEach((input) => {
       const evt = input.tagName === 'SELECT' || input.type === 'radio' || input.type === 'date' ? 'change' : 'input';
       input.addEventListener(evt, () => {
-        if (input.type === 'radio') { form[input.name] = input.value; refreshEstimateIfAuto(true); refreshStepState(); return; }
+        if (input.type === 'radio') {
+          if (input.name === 'body_path' && PATH_META[input.value]) {
+            form.body_path = input.value;
+            form.primary_goal = PATH_META[input.value].primary_goal;
+            if (autoCalories) estimateTargets({ write: true });
+            render();
+            return;
+          }
+          form[input.name] = input.value; refreshEstimateIfAuto(true); refreshStepState(); return;
+        }
         setFormValue(input.name, input.value);
         setFieldError(page, input.name, '');
         if (input.name === 'date_of_birth' && input.value) {
@@ -696,9 +881,54 @@ export async function renderOnboarding(page, ctx = {}) {
     page.querySelector('#ob-save')?.addEventListener('click', save);
   }
 
+  function refreshPreviewForMode() {
+    const goalMode = previewMode === 'goal';
+    const st = startTier();
+    const path = PATH_META[activeBodyPath()];
+    const badge = page.querySelector('#ob-tier-badge');
+    if (badge) {
+      badge.classList.toggle('goal', goalMode);
+      badge.innerHTML = `${icon(goalMode ? 'sparkles' : 'award', 13)} ${goalMode ? 'Diamond goal' : `${st.label} start`}`;
+    }
+    const hint = page.querySelector('#ob-stage-hint');
+    if (hint) hint.innerHTML = `${icon('rotate', 13)} ${goalMode ? `Diamond goal · ${escapeHtml(path.goalLabel)}` : 'Drag to rotate 360° · updates live as you type'}`;
+  }
+
+  function refreshStructureUi() {
+    if (step !== 1) return;
+    const start = activeBodyStart();
+    const meta = BODY_STARTS.find((s) => s.id === start) || BODY_STARTS[1];
+    page.querySelectorAll('[data-body-start]').forEach((btn) => {
+      const on = btn.dataset.bodyStart === start;
+      btn.classList.toggle('selected', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      let tag = btn.querySelector('.ob-start-auto-tag');
+      if (on && !form.body_start) {
+        if (!tag) { tag = document.createElement('em'); tag.className = 'ob-start-auto-tag'; tag.textContent = 'Auto'; btn.appendChild(tag); }
+      } else if (tag) tag.remove();
+    });
+    const sum = page.querySelector('#ob-start-summary');
+    if (sum) sum.textContent = meta.summary;
+    const autoBtn = page.querySelector('#ob-start-auto');
+    if (autoBtn) autoBtn.classList.toggle('active', !form.body_start);
+    const pathId = activeBodyPath();
+    const path = PATH_META[pathId];
+    const st = startTier();
+    const startGlyph = page.querySelector('.ob-path-glyph.start');
+    if (startGlyph) { startGlyph.innerHTML = bodyGlyph(start); startGlyph.style.color = meta.color; }
+    const goalGlyph = page.querySelector('.ob-path-glyph.goal');
+    if (goalGlyph) goalGlyph.innerHTML = bodyGlyph(path.goalGlyph);
+    const pathCopy = page.querySelector('.ob-path-copy');
+    if (pathCopy) pathCopy.innerHTML = `<small>${form.body_path ? 'Chosen path' : 'Auto-recommended path'}</small><strong>${escapeHtml(path.label)}</strong><span>${icon('target', 11)} Diamond goal: ${escapeHtml(path.goalLabel)}</span>`;
+    const note = page.querySelector('#ob-preview-note');
+    if (note) note.innerHTML = `${icon('info', 14)} Your body composition is calculated from your profile. Your 3D figure starts at ${escapeHtml(st.label)} and evolves toward its Diamond goal as you complete workouts and log meals.`;
+    refreshPreviewForMode();
+  }
+
   function refreshStepState() {
-    page.querySelectorAll('.goal-card').forEach((c) => c.classList.toggle('selected', c.querySelector('input')?.checked));
+    page.querySelectorAll('.path-card').forEach((c) => c.classList.toggle('selected', Boolean(c.querySelector('input')?.checked)));
     const alert = page.querySelector('#ob-alert'); if (alert && formAlert) { alert.hidden = false; alert.querySelector('span').textContent = formAlert; }
+    refreshStructureUi();
     updatePreview();
   }
   function refreshEstimateIfAuto(doRender) {
@@ -710,6 +940,7 @@ export async function renderOnboarding(page, ctx = {}) {
     if (step === 3) render();
   }
   function updatePreview() {
+    refreshStructureUi();
     const list = page.querySelector('.ob-preview-list');
     if (list) list.innerHTML = previewListHtml();
     const nameEl = page.querySelector('.ob-person strong');
@@ -724,14 +955,20 @@ export async function renderOnboarding(page, ctx = {}) {
     if (!applyErrors(validateStep(3))) return;
     const btn = page.querySelector('#ob-save');
     setBusy(btn, true, 'Building your workspace…');
+    const pathId = activeBodyPath();
+    const pathMeta = PATH_META[pathId];
+    if (autoCalories) estimateTargets({ write: true });
     const payload = {
       full_name: form.full_name.trim(), email: form.email.trim(), mobile: form.mobile?.trim() || null, occupation: form.occupation?.trim() || null,
       date_of_birth: form.date_of_birth || null, age: form.age === '' ? null : Number(form.age), gender: form.gender || null,
       height_cm: Math.round(Number(form.height_cm) * 10) / 10, current_weight_kg: Math.round(Number(form.current_weight_kg) * 10) / 10,
       target_weight_kg: Math.round(Number(form.target_weight_kg) * 10) / 10, units: form.units,
+      body_fat_pct: form.body_fat_pct === '' || form.body_fat_pct == null ? null : Number(form.body_fat_pct),
+      body_start: activeBodyStart(), body_path: pathId,
       calorie_intake: Number(form.calorie_intake), maintenance_calories: Number(form.maintenance_calories), calorie_target: Number(form.calorie_target),
       activity_level: form.activity_level, workout_experience: form.workout_experience, training_frequency: Number(form.training_frequency),
-      preferred_workout_time: form.preferred_workout_time, primary_goal: form.primary_goal, step_goal: Number(form.step_goal), water_goal_ml: Number(form.water_goal_ml),
+      preferred_workout_time: form.preferred_workout_time, primary_goal: pathMeta ? pathMeta.primary_goal : form.primary_goal,
+      step_goal: Number(form.step_goal), water_goal_ml: Number(form.water_goal_ml),
     };
     try {
       const profile = await api('/profile/onboarding', { method: 'PUT', body: payload });
@@ -749,7 +986,7 @@ export async function renderOnboarding(page, ctx = {}) {
       navigate('#/app/home');
     } catch (e) {
       setBusy(btn, false);
-      const step1Fields = ['full_name', 'email', 'mobile', 'height_cm', 'current_weight_kg', 'age', 'date_of_birth', 'gender'];
+      const step1Fields = ['full_name', 'email', 'mobile', 'height_cm', 'current_weight_kg', 'body_fat_pct', 'body_start', 'age', 'date_of_birth', 'gender'];
       const step2Fields = ['target_weight_kg', 'training_frequency', 'step_goal', 'water_goal_ml', 'calorie_intake', 'maintenance_calories', 'calorie_target', 'activity_level', 'workout_experience', 'preferred_workout_time'];
       if (e.fields && Object.keys(e.fields).length) {
         const firstKey = Object.keys(e.fields)[0];

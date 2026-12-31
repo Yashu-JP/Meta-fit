@@ -25,6 +25,53 @@ export function tierColor(value) {
   return TIER_COLORS.bronze;
 }
 
+// Decorative body-structure glyph used across onboarding and evolution cards.
+// Pure CSS-coloured SVG silhouette (currentColor) so tiers/paths can theme it.
+export function bodyGlyph(kind = 'average', opts = {}) {
+  const key = ['lean', 'average', 'soft', 'muscular', 'athletic'].includes(kind) ? kind : 'average';
+  const map = {
+    lean: { sw: 7.0, ww: 5.3, hw: 6.1, arm: 3.0, leg: 4.6 },
+    average: { sw: 9.2, ww: 7.6, hw: 8.3, arm: 3.8, leg: 5.6 },
+    soft: { sw: 10.4, ww: 11.2, hw: 10.8, arm: 4.8, leg: 6.6 },
+    athletic: { sw: 11.2, ww: 6.9, hw: 8.0, arm: 4.4, leg: 6.0 },
+    muscular: { sw: 13.2, ww: 7.0, hw: 8.6, arm: 5.4, leg: 6.8 },
+  };
+  const p = map[key];
+  const cx = 32;
+  const armX = p.sw + p.arm * 0.62;
+  const torso = `M ${cx - p.sw} 22 C ${cx - p.sw * 0.55} 17 ${cx + p.sw * 0.55} 17 ${cx + p.sw} 22 `
+    + `C ${cx + p.ww * 0.95} 33 ${cx + p.ww} 41 ${cx + p.ww} 48 `
+    + `C ${cx + p.hw * 0.96} 55 ${cx + p.hw} 58 ${cx + p.hw - 0.4} 62 `
+    + `L ${cx + p.hw * 0.24} 64.5 L ${cx - p.hw * 0.24} 64.5 L ${cx - p.hw + 0.4} 62 `
+    + `C ${cx - p.hw} 58 ${cx - p.hw * 0.96} 55 ${cx - p.ww} 48 `
+    + `C ${cx - p.ww} 41 ${cx - p.ww * 0.95} 33 ${cx - p.sw} 22 Z`;
+  const colorStyle = opts.color ? ` style="color:${opts.color}"` : '';
+  return `<svg class="body-glyph ${escapeAttr(opts.className || '')}" viewBox="0 0 64 104" aria-hidden="true" focusable="false"${colorStyle}>`
+    + `<circle cx="${cx}" cy="11" r="6.1" fill="currentColor"/>`
+    + `<rect x="${cx - 3}" y="15" width="6" height="7" rx="2.4" fill="currentColor"/>`
+    + `<path d="${torso}" fill="currentColor"/>`
+    + `<g fill="none" stroke="currentColor" stroke-linecap="round">`
+    + `<path d="M ${cx - p.sw + 1.2} 24.5 Q ${cx - armX} 38 ${cx - armX - 0.8} 57" stroke-width="${p.arm}"/>`
+    + `<path d="M ${cx + p.sw - 1.2} 24.5 Q ${cx + armX} 38 ${cx + armX + 0.8} 57" stroke-width="${p.arm}"/>`
+    + `<path d="M ${cx - p.hw * 0.46} 62 Q ${cx - p.hw * 0.5} 79 ${cx - p.hw * 0.5} 98" stroke-width="${p.leg}"/>`
+    + `<path d="M ${cx + p.hw * 0.46} 62 Q ${cx + p.hw * 0.5} 79 ${cx + p.hw * 0.5} 98" stroke-width="${p.leg}"/>`
+    + `</g></svg>`;
+}
+
+function escapeAttr(value) {
+  return String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+export function glyphKindFor({ bodyFatPct = 18, muscleMassPct = 40, build = '' } = {}) {
+  const bf = Number(bodyFatPct) || 18;
+  const mm = Number(muscleMassPct) || 40;
+  if (build === 'bodybuilder' || mm >= 46) return 'muscular';
+  if (build === 'heavier' || bf >= 28) return 'soft';
+  if (build === 'skinny' || (bf <= 13.5 && mm < 40)) return 'lean';
+  if (build === 'athletic' || mm >= 42) return 'athletic';
+  return 'average';
+}
+
 export const BUILD_PRESETS = {
   skinny: { muscleMult: 0.78, fatOffset: -3.5, frameMult: 0.90, shoulderMult: 0.92, waistMult: 0.90, label: 'Skinny', sub: 'Ectomorph' },
   slim: { muscleMult: 0.90, fatOffset: -1.5, frameMult: 0.95, shoulderMult: 0.96, waistMult: 0.94, label: 'Slim', sub: 'Lean build' },
@@ -33,8 +80,23 @@ export const BUILD_PRESETS = {
   heavier: { muscleMult: 1.04, fatOffset: 9.0, frameMult: 1.10, shoulderMult: 1.04, waistMult: 1.18, label: 'Heavier', sub: 'Endomorph' },
 };
 
-// Shared deterministic composition estimator (mirrors app/profiles/service.py)
-export function estimateComposition({ gender = 'male', heightCm = 175, weightKg = 74, age = 28, bodyFatPct = null, musclePctOverride = null, goal = 'healthy_tracking', targetWeightKg = null } = {}) {
+// Starting body structure modifiers (mirrors app/anatomy/evolution.py START_MODS)
+export const START_MODS = {
+  lean: { bf: -2.5, mm: -3.5, build: 'skinny' },
+  average: { bf: 0.5, mm: -1.0, build: null },
+  soft: { bf: 4.5, mm: -2.0, build: 'heavier' },
+  muscular: { bf: -2.0, mm: 4.5, build: 'bodybuilder' },
+};
+
+export const PATH_LABELS = {
+  lean_bulk: 'Muscular bulk',
+  cut_muscular: 'Lean and defined',
+  recomp: 'Toned and balanced',
+  stay_fit: 'Healthy and athletic',
+};
+
+// Shared deterministic composition estimator (mirrors app/profiles/service.py + evolution.py)
+export function estimateComposition({ gender = 'male', heightCm = 175, weightKg = 74, age = 28, bodyFatPct = null, musclePctOverride = null, goal = 'healthy_tracking', targetWeightKg = null, bodyStart = null, bodyPath = null } = {}) {
   const rawGender = String(gender || 'male').toLowerCase();
   const neutralGender = ['non_binary', 'nonbinary', 'prefer_not_to_say', 'neutral', 'other', 'any'].includes(rawGender);
   const sex = rawGender === 'female' ? 'female' : (neutralGender ? 'neutral' : 'male');
@@ -45,18 +107,21 @@ export function estimateComposition({ gender = 'male', heightCm = 175, weightKg 
   const bmi = w / ((h / 100) ** 2);
   const sexVal = sex === 'male' ? 1 : (isNeutral ? 0.5 : 0);
   const deurenberg = clamp(1.2 * bmi + 0.23 * a - 10.8 * sexVal - 5.4, 3.5, 58);
-  const bf = bodyFatPct != null && Number.isFinite(Number(bodyFatPct))
+  const rawBf = bodyFatPct != null && Number.isFinite(Number(bodyFatPct))
     ? clamp(Number(bodyFatPct), 3, 65)
     : Math.round(deurenberg * 10) / 10;
+  const startMod = START_MODS[bodyStart] || null;
+  const bf = Math.round(clamp(rawBf + (startMod ? startMod.bf : 0), 5, 55) * 10) / 10;
   const fatMass = w * (bf / 100);
   const leanMass = Math.max(20, w - fatMass);
   const baseRatio = sex === 'male' ? 0.56 : (isNeutral ? 0.53 : 0.50);
   const ageAdj = clamp((30 - a) * 0.0014, -0.06, 0.02);
   const autoMuscleKg = leanMass * (baseRatio + ageAdj);
   const autoMusclePct = (autoMuscleKg / w) * 100;
-  const mmPct = musclePctOverride != null && Number.isFinite(Number(musclePctOverride))
+  const rawMmPct = musclePctOverride != null && Number.isFinite(Number(musclePctOverride))
     ? clamp(Number(musclePctOverride), 18, 60)
     : Math.round(autoMusclePct * 10) / 10;
+  const mmPct = Math.round(clamp(rawMmPct + (startMod ? startMod.mm : 0), 18, 60) * 10) / 10;
   const muscleKg = w * (mmPct / 100);
   const boneKg = leanMass * 0.15;
   const waterPct = clamp(((leanMass * 0.73) / w) * 100, 38, 70);
@@ -101,35 +166,68 @@ export function estimateComposition({ gender = 'male', heightCm = 175, weightKg 
   meas.waist_to_hip = Math.round((meas.waist / meas.hips) * 100) / 100;
 
   let build = 'athletic';
-  if (bmi < 18.8) build = 'skinny';
+  if (startMod && startMod.build) build = startMod.build;
+  else if (bmi < 18.8) build = 'skinny';
   else if ((sex === 'male' && ffmi >= 22) || (sex === 'female' && ffmi >= 17.5) || (isNeutral && ffmi >= 19.75)) build = 'bodybuilder';
   else if ((sex === 'male' && bf >= 26 && bmi >= 27) || (sex === 'female' && bf >= 34 && bmi >= 27) || (isNeutral && bf >= 30 && bmi >= 27) || bmi >= 28.5) build = 'heavier';
   else if ((sex === 'male' && bf <= 15 && bmi < 22) || (sex === 'female' && bf <= 22 && bmi < 20.5) || bmi < 21.5) build = 'slim';
 
-  // Goal projection
-  const leanBfFloor = sex === 'male' ? 10 : (isNeutral ? 14 : 18);
-  const bfHealthyLow = sex === 'male' ? 12 : (isNeutral ? 16 : 20);
-  const bfHealthyHigh = sex === 'male' ? 20 : (isNeutral ? 24 : 28);
-  const mmCeiling = sex === 'male' ? 52 : (isNeutral ? 47 : 43);
-  const idealMid = sex === 'male' ? 15 : (isNeutral ? 19 : 23);
+  // Goal projection: path-based (Diamond reference) or fallback to the primary goal.
+  const ranges = {
+    male: { bfLow: 10, bfMid: 14, bfHigh: 20, mmCeiling: 53 },
+    female: { bfLow: 18, bfMid: 23, bfHigh: 28, mmCeiling: 44 },
+    neutral: { bfLow: 14, bfMid: 18.5, bfHigh: 24, mmCeiling: 48 },
+  }[sex];
+  const validPath = bodyPath && PATH_LABELS[bodyPath] ? bodyPath : null;
   let goalW = Number(targetWeightKg) || w;
   let goalBf = bf;
   let goalMm = mmPct;
   let goalLabel = 'Athletic balance';
-  if (goal === 'fat_loss') {
+  let goalBuild = 'athletic';
+  if (validPath === 'lean_bulk') {
+    goalBf = clamp(bf + 1.5, ranges.bfLow + 1, ranges.bfHigh);
+    goalMm = Math.min(ranges.mmCeiling, Math.max(mmPct + 9, mmPct * 1.16));
+    goalW = Math.max(w * 1.08, targetWeightKg && targetWeightKg > w ? Number(targetWeightKg) : 0);
+    goalLabel = PATH_LABELS[validPath];
+    goalBuild = 'bodybuilder';
+  } else if (validPath === 'cut_muscular') {
+    goalBf = clamp(Math.min(bf - 7, ranges.bfHigh - 3), ranges.bfLow, ranges.bfHigh);
+    goalMm = Math.min(ranges.mmCeiling - 2, mmPct + 5);
+    goalW = targetWeightKg && targetWeightKg < w ? Number(targetWeightKg) : w * 0.94;
+    goalLabel = PATH_LABELS[validPath];
+    goalBuild = goalMm >= ranges.mmCeiling - 8 ? 'bodybuilder' : 'athletic';
+  } else if (validPath === 'recomp') {
+    goalBf = clamp(Math.min(bf - 4.5, ranges.bfHigh - 2), ranges.bfLow + 1, ranges.bfHigh);
+    goalMm = Math.min(ranges.mmCeiling - 3, mmPct + 5.5);
+    goalW = targetWeightKg ? Number(targetWeightKg) : w;
+    goalLabel = PATH_LABELS[validPath];
+  } else if (validPath === 'stay_fit') {
+    goalBf = clamp(Math.min(bf - 2.5, ranges.bfMid + 1), ranges.bfLow + 1, ranges.bfHigh);
+    goalMm = Math.min(ranges.mmCeiling - 4, mmPct + 3);
+    goalW = targetWeightKg ? Number(targetWeightKg) : w;
+    goalLabel = PATH_LABELS[validPath];
+  } else if (goal === 'fat_loss') {
     goalW = targetWeightKg && targetWeightKg < w ? Number(targetWeightKg) : Math.max(45, w * 0.9);
-    goalBf = Math.max(leanBfFloor, bf - (sex === 'male' ? 5.5 : 5));
-    goalMm = Math.min(mmCeiling - 2, mmPct + 2.2);
+    goalBf = Math.max(ranges.bfLow, bf - (sex === 'male' ? 5.5 : 5));
+    goalMm = Math.min(ranges.mmCeiling - 2, mmPct + 2.2);
     goalLabel = 'Leaner target';
   } else if (goal === 'muscle_gain') {
     goalW = targetWeightKg && targetWeightKg > w ? Number(targetWeightKg) : w * 1.06;
-    goalBf = clamp(bf, bfHealthyLow, bfHealthyHigh);
-    goalMm = Math.min(mmCeiling, mmPct + 4);
+    goalBf = clamp(bf, ranges.bfLow + 2, ranges.bfHigh);
+    goalMm = Math.min(ranges.mmCeiling, mmPct + 4);
     goalLabel = 'Muscular target';
+    goalBuild = 'bodybuilder';
   } else {
-    goalBf = Math.abs(bf - idealMid) > 3 ? idealMid : bf;
-    goalMm = Math.min(mmCeiling - 4, mmPct + 2);
+    goalBf = Math.abs(bf - ranges.bfMid) > 3 ? ranges.bfMid : bf;
+    goalMm = Math.min(ranges.mmCeiling - 4, mmPct + 2);
   }
+  if (validPath) {
+    goalMm = Math.min(ranges.mmCeiling, Math.max(goalMm, mmPct + 2.5));
+    if (validPath !== 'lean_bulk') goalBf = Math.min(goalBf, Math.max(ranges.bfLow, bf - 2));
+    goalBf = round1(goalBf); goalMm = round1(goalMm); goalW = round1(goalW);
+  }
+
+  function round1(x) { return Math.round(x * 10) / 10; }
 
   return {
     sex, height_cm: rd1(h), weight_kg: rd1(w), age: a,
@@ -146,9 +244,10 @@ export function estimateComposition({ gender = 'male', heightCm = 175, weightKg 
     ffmi: rd1(ffmi),
     bmr_estimate: bmr,
     build,
+    body_start: startMod ? bodyStart : null,
     estimated_measurements_cm: meas,
     goal_projection: {
-      goal, label: goalLabel,
+      goal, path: validPath, label: goalLabel, build: goalBuild,
       weight_kg: rd1(goalW), body_fat_pct: rd1(goalBf), muscle_mass_pct: rd1(goalMm),
       fat_mass_kg: rd1(goalW * goalBf / 100), muscle_mass_kg: rd1(goalW * goalMm / 100),
       delta_weight_kg: rd1(goalW - w), delta_bf_pct: rd1(goalBf - bf), delta_muscle_pct: rd1(goalMm - mmPct),

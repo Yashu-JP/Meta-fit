@@ -373,6 +373,8 @@ def serialize_profile(profile: Profile, user: User) -> dict:
         "body_fat_pct": profile.body_fat_pct,
         "muscle_mass_pct": profile.muscle_mass_pct,
         "body_build": profile.body_build,
+        "body_start": profile.body_start,
+        "body_path": profile.body_path,
         "body_photo_url": profile.body_photo_url,
         "units": profile.units,
         "calorie_intake": profile.calorie_intake,
