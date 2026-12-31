@@ -1,0 +1,543 @@
+"""Generate the Evolution game's 3D model renders with Nano Banana (Gemini image API).
+
+Every render is conditioned on the Meta-Fitness adult character sheets in
+``design/reference/model-sheets`` so the character identity, outfit and studio
+look stay consistent with the in-app 3D model sheets.
+
+Usage (from the project root)::
+
+    python scripts/generate_evolution_assets.py --dry-run
+    python scripts/generate_evolution_assets.py --only tier-bronze-male
+    python scripts/generate_evolution_assets.py --model gemini-3-pro-image-preview --size 2K
+    python scripts/generate_evolution_assets.py --category tiers --sex female --force
+
+The API key is read from ``GEMINI_API_KEY`` (environment or ``.env``).
+Generated renders are written to ``web/assets/evolution/<id>.webp`` (768x1024,
+3:4). A paid / billing-enabled Google AI Studio project is required: free-tier
+projects currently report quota ``limit: 0`` for every image model.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCE_DIR = ROOT / "design" / "reference" / "model-sheets"
+OUT_DIR = ROOT / "web" / "assets" / "evolution"
+PROMPT_PACK = ROOT / "design" / "evolution-asset-prompts.md"
+API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models"
+
+DEFAULT_MODEL = "gemini-3.1-flash-image"
+KNOWN_MODELS = [
+    "gemini-3.1-flash-image",          # Nano Banana 2 (fast)
+    "gemini-3-pro-image-preview",      # Nano Banana Pro
+    "gemini-3-pro-image",              # Nano Banana Pro (GA alias)
+    "gemini-3.1-flash-lite-image",     # cheapest
+    "gemini-2.5-flash-image",          # legacy Nano Banana
+]
+
+# Output geometry — 3:4 portrait, resized for crisp retina cards without bloat.
+OUT_W, OUT_H = 768, 1024
+WEBP_QUALITY = 88
+
+SEX_LABEL = {"male": "male", "female": "female"}
+SEX_REF_POSITION = {
+    "male": "the MALE character shown in the TOP row of each reference sheet",
+    "female": "the FEMALE character shown in the BOTTOM row of each reference sheet",
+}
+
+# Split lines used to crop the single-sex half out of each reference sheet.
+REFERENCE_SPLITS = {
+    "hero-reference.jpg": 568,
+    "model-age-30.jpg": 512,
+    "model-athletic-unaged.jpg": 627,
+}
+
+# ---------------------------------------------------------------------------
+# The asset catalogue (26 renders)
+# ---------------------------------------------------------------------------
+
+TIER_PROMPTS = {
+    "bronze": (
+        "Body of a complete fitness beginner — untrained and visibly out of shape: "
+        "higher body fat around the waist and belly under the tank top, narrow rounded "
+        "shoulders, thin arms with no visible muscle definition, soft chest, slightly "
+        "slumped casual posture. Still a healthy everyday adult, not obese. Clearly "
+        "the starting point of a fitness journey."
+    ),
+    "silver": (
+        "Body of a novice trainee a few months into training — still a little soft "
+        "around the waist and lower belly, shoulders slightly broader than a beginner, "
+        "arms and chest beginning to show the first hints of muscle tone, more upright "
+        "posture, slightly firmer jawline."
+    ),
+    "gold": (
+        "Body of an intermediate athlete — clearly athletic: broader shoulders, defined "
+        "chest and arms, trimmer waist with a flat stomach, visible muscle tone in the "
+        "arms and legs, leaner face and neck, confident upright posture."
+    ),
+    "platinum": (
+        "Body of an advanced athlete — strong, lean and muscular: wide shoulders, "
+        "chiselled chest, clear six-pack abs, powerful defined arms and legs, low body "
+        "fat, sharp jawline, confident posture."
+    ),
+    "diamond": (
+        "Peak goal physique — elite lean athlete-bodybuilder: very broad shoulders, full "
+        "chiselled chest, razor-sharp six-pack abs, powerful defined arms and legs, "
+        "extremely low body fat, heroic confident stance, subtle golden rim light."
+    ),
+}
+TIER_AURA = {
+    "bronze": "warm copper-bronze",
+    "silver": "cool silver-white",
+    "gold": "rich gold",
+    "platinum": "icy cyan-platinum",
+    "diamond": "violet-diamond",
+}
+TIER_OUTFIT = {
+    "bronze": "loose plain black athletic tank top and black cargo joggers",
+    "silver": "plain black athletic tank top and black cargo joggers",
+    "gold": "fitted plain black athletic tank top and black cargo joggers",
+    "platinum": "fitted plain black athletic tank top (female: fitted black sports crop top) and black cargo joggers, midriff and upper abs subtly visible",
+    "diamond": "fitted plain black athletic tank top (female: fitted black sports crop top) and black cargo joggers, defined abs visible",
+}
+
+START_PROMPTS = {
+    "lean": (
+        "Starting body type LEAN — naturally slim adult: low muscle mass, narrow shoulders "
+        "and narrow frame, thin arms and legs, flat chest, very little body fat, slender waist."
+    ),
+    "average": (
+        "Starting body type AVERAGE — ordinary untrained build: neutral posture, moderate "
+        "softness around the waist, ordinary shoulders and arms with no visible muscle "
+        "definition, average weight."
+    ),
+    "soft": (
+        "Starting body type SOFT — carrying excess body weight and higher body fat: rounder "
+        "belly, softer chest, fuller face and thicker waist, low muscle tone, untrained. "
+        "Still healthy and mobile, not extremely obese."
+    ),
+    "muscular": (
+        "Starting body type MUSCULAR — already a consistent gym-goer: broad shoulders, "
+        "well-developed chest and arms, strong legs, flat trim waist, athletic V-taper, "
+        "confident posture; only light finishing polish is needed to reach the goal physique."
+    ),
+}
+
+GOAL_PROMPTS = {
+    "lean_bulk": (
+        "Final GOAL physique for the LEAN TO BULK path — noticeably bigger and more muscular: "
+        "thick broad shoulders, full chest and back, powerful arms and legs, a fuller solid "
+        "frame with a thicker waist from muscle mass, smooth strong bulking look with moderate "
+        "definition rather than shredded abs, confident stance."
+    ),
+    "cut_muscular": (
+        "Final GOAL physique for the BULK TO MUSCULAR path — very lean and highly defined: wide "
+        "shoulders, chiselled chest, sharp visible six-pack abs, powerful defined arms and legs, "
+        "low body fat, cut athletic V-taper, confident stance."
+    ),
+    "recomp": (
+        "Final GOAL physique for the RECOMPOSITION path — balanced, athletic and healthy: broad "
+        "shoulders, defined chest, visible abs, trim waist, strong toned arms and legs, lean but "
+        "natural (not extreme bodybuilder), energetic posture."
+    ),
+    "stay_fit": (
+        "Final GOAL physique for the FITNESS TRACKING / STAY FIT path — fit, active and healthy: "
+        "lean toned athletic body, flat stomach, gently defined shoulders, arms and legs, good "
+        "posture, natural sustainable athletic look, not a bodybuilder."
+    ),
+}
+
+CATALOG: list[dict] = []
+
+for _tier in ("bronze", "silver", "gold", "platinum", "diamond"):
+    for _sex in ("male", "female"):
+        CATALOG.append({
+            "id": f"tier-{_tier}-{_sex}",
+            "category": "tiers",
+            "sex": _sex,
+            "subject": (
+                f"Transform this character into the {_tier.upper()} tier of the Meta-Fitness "
+                f"evolution game. {TIER_PROMPTS[_tier]} Wardrobe: {TIER_OUTFIT[_tier]} with clean "
+                "white athletic sneakers. Add a faint " + TIER_AURA[_tier] + " aura glow behind the "
+                "character and a thin matching aura ring on the studio floor."
+            ),
+        })
+
+for _start in ("lean", "average", "soft", "muscular"):
+    for _sex in ("male", "female"):
+        CATALOG.append({
+            "id": f"start-{_start}-{_sex}",
+            "category": "starts",
+            "sex": _sex,
+            "subject": (
+                "Show this character at the very start of their fitness journey. "
+                f"{START_PROMPTS[_start]} Wardrobe: " + TIER_OUTFIT["bronze"] +
+                " with clean white athletic sneakers. Faint warm bronze aura glow and floor ring."
+            ),
+        })
+
+for _goal in ("lean_bulk", "cut_muscular", "recomp", "stay_fit"):
+    for _sex in ("male", "female"):
+        CATALOG.append({
+            "id": f"goal-{_goal}-{_sex}",
+            "category": "goals",
+            "sex": _sex,
+            "subject": (
+                f"{GOAL_PROMPTS[_goal]} Wardrobe: " + TIER_OUTFIT["diamond"].replace("black cargo joggers, defined abs visible", "black cargo joggers") +
+                " with clean white athletic sneakers. Faint violet-diamond aura glow and floor ring."
+            ),
+        })
+
+STYLE_BLOCK = (
+    "OUTPUT FORMAT: one single full-body 3D render of this one character, FRONT view only, "
+    "centered, standing in a relaxed neutral pose facing the camera, arms relaxed and slightly "
+    "away from the sides, full figure visible from head to toe with comfortable empty margin "
+    "above the head and below the sneakers. Vertical 3:4 portrait composition. Cinematic soft "
+    "studio lighting, smooth polished PBR 3D character render with realistic anatomy and fabric "
+    "detail, seamless dark slate-grey studio backdrop with a gentle floor reflection and soft "
+    "contact shadow. STRICT: no text, no captions, no logos, no watermarks, no UI, no extra "
+    "people, no collage, no multiple views, no side/back views, no split screen, no frame."
+)
+
+
+def build_prompt(asset: dict) -> str:
+    sex = SEX_LABEL[asset["sex"]]
+    position = SEX_REF_POSITION[asset["sex"]]
+    return (
+        f"The attached reference sheets are official Meta-Fitness 3D model sheets. "
+        f"Use them as the exact identity, outfit, lighting and rendering-style reference for "
+        f"{position}. Keep the same face, hairstyle, skin tone, athletic clothing style and "
+        f"dark studio look for the {sex} character.\n\n"
+        f"{asset['subject']}\n\n{STYLE_BLOCK}"
+    )
+
+
+def reference_files(sex: str) -> list[Path]:
+    """Single-sex reference sheets: hero lockup + age-30 (shot 2) + athletic unaged (shot 3)."""
+    return [
+        REFERENCE_DIR / "hero-reference.jpg",
+        REFERENCE_DIR / "model-age-30.jpg",
+        REFERENCE_DIR / "model-athletic-unaged.jpg",
+    ]
+
+
+def load_reference_parts(sex: str) -> list[dict]:
+    """Crop each reference sheet to the half containing the requested sex and inline it."""
+    from PIL import Image
+
+    parts = []
+    for path in reference_files(sex):
+        im = Image.open(path).convert("RGB")
+        split = REFERENCE_SPLITS.get(path.name, im.height // 2)
+        if sex == "male":
+            im = im.crop((0, 0, im.width, split))
+        else:
+            im = im.crop((0, split, im.width, im.height))
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=90, optimize=True)
+        parts.append({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": base64.b64encode(buf.getvalue()).decode("ascii"),
+            }
+        })
+    return parts
+
+
+# ---------------------------------------------------------------------------
+# API plumbing
+# ---------------------------------------------------------------------------
+
+def read_env_key() -> str:
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if key:
+        return key
+    env = ROOT / ".env"
+    if env.exists():
+        for line in env.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.strip().startswith("GEMINI_API_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+class FatalAPIError(RuntimeError):
+    pass
+
+
+def _post(url: str, payload: dict, key: str, timeout: int) -> dict:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def generate(asset: dict, *, key: str, model: str, size: str, aspect: str,
+             retries: int, timeout: int) -> tuple[bytes, str]:
+    prompt = build_prompt(asset)
+    parts = [{"text": prompt}] + load_reference_parts(asset["sex"])
+    gen_cfg: dict = {"responseModalities": ["IMAGE"]}
+    image_cfg: dict = {"aspectRatio": aspect}
+    if size and size.lower() != "auto" and "2.5-flash-image" not in model:
+        image_cfg["imageSize"] = size.upper()
+    gen_cfg["imageConfig"] = image_cfg
+    payload = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_cfg}
+    url = f"{API_ROOT}/{model}:generateContent"
+
+    last_err = "unknown error"
+    for attempt in range(retries + 1):
+        try:
+            data = _post(url, payload, key, timeout)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            message = raw
+            try:
+                message = json.loads(raw).get("error", {}).get("message", raw)
+            except Exception:
+                pass
+            if exc.code in (401, 403):
+                raise FatalAPIError(f"HTTP {exc.code} — API key rejected: {message[:300]}") from exc
+            if exc.code == 429:
+                if re.search(r"limit:\s*0\b", message):
+                    raise FatalAPIError(
+                        "HTTP 429 — this Google Cloud project has ZERO free-tier quota for "
+                        f"image model '{model}' (limit: 0). Enable billing on the project or "
+                        "use an API key from a billing-enabled project.\n"
+                        f"API message: {message[:400]}"
+                    ) from exc
+                m = re.search(r"retry in\s+([\d.]+)s", message)
+                delay = float(m.group(1)) if m else 20.0 * (attempt + 1)
+                last_err = f"HTTP 429 rate limited: {message[:220]}"
+                if attempt < retries:
+                    wait = min(delay + 2.0, 95.0)
+                    print(f"    rate limited — waiting {wait:.0f}s then retrying...", flush=True)
+                    time.sleep(wait)
+                    continue
+                raise FatalAPIError(last_err) from exc
+            if exc.code >= 500:
+                last_err = f"HTTP {exc.code}: {message[:220]}"
+                if attempt < retries:
+                    time.sleep(8 * (attempt + 1))
+                    continue
+                raise FatalAPIError(last_err) from exc
+            raise FatalAPIError(f"HTTP {exc.code} for {asset['id']}: {message[:400]}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_err = f"network error: {exc}"
+            if attempt < retries:
+                time.sleep(6 * (attempt + 1))
+                continue
+            raise FatalAPIError(f"{asset['id']}: {last_err}") from exc
+
+        cands = data.get("candidates") or []
+        if not cands:
+            block = (data.get("promptFeedback") or {}).get("blockReason")
+            raise FatalAPIError(f"{asset['id']}: no candidates returned (blockReason={block})")
+        cand = cands[0]
+        out_parts = (cand.get("content") or {}).get("parts") or []
+        texts = [p.get("text", "") for p in out_parts if "text" in p]
+        for p in out_parts:
+            inline = p.get("inlineData") or p.get("inline_data")
+            if inline and inline.get("data"):
+                mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
+                return base64.b64decode(inline["data"]), mime
+        reason = cand.get("finishReason", "NO_IMAGE")
+        raise FatalAPIError(
+            f"{asset['id']}: response contained no image (finishReason={reason}"
+            + (f", text={' '.join(texts)[:200]!r}" if texts else "") + ")"
+        )
+    raise FatalAPIError(f"{asset['id']}: {last_err}")
+
+
+# ---------------------------------------------------------------------------
+# Output processing
+# ---------------------------------------------------------------------------
+
+def save_render(raw: bytes, out_path: Path, keep_raw: Path | None = None) -> tuple[int, int]:
+    from PIL import Image, ImageOps
+
+    im = Image.open(io.BytesIO(raw))
+    im = ImageOps.exif_transpose(im)
+    if keep_raw is not None:
+        keep_raw.parent.mkdir(parents=True, exist_ok=True)
+        ext = ".png" if im.format == "PNG" else ".jpg"
+        keep_raw.with_suffix(ext).write_bytes(raw)
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGB", im.size, (236, 233, 224))
+        bg.paste(im, mask=im.split()[-1])
+        im = bg
+    else:
+        im = im.convert("RGB")
+
+    # Center-crop to 3:4 then resize to our web size.
+    target_ratio = OUT_W / OUT_H
+    ratio = im.width / im.height
+    if ratio > target_ratio:
+        new_w = round(im.height * target_ratio)
+        left = (im.width - new_w) // 2
+        im = im.crop((left, 0, left + new_w, im.height))
+    elif ratio < target_ratio:
+        new_h = round(im.width / target_ratio)
+        top = (im.height - new_h) // 2
+        im = im.crop((0, top, im.width, top + new_h))
+    im = im.resize((OUT_W, OUT_H), Image.LANCZOS)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    im.save(out_path, format="WEBP", quality=WEBP_QUALITY, method=6)
+    return im.size
+
+
+def export_prompt_pack(path: Path) -> None:
+    lines = [
+        "# Meta-fit Evolution — 3D model render prompt pack",
+        "",
+        "Generated from `scripts/generate_evolution_assets.py` (do not edit by hand; re-run",
+        "`python scripts/generate_evolution_assets.py --dry-run` to refresh).",
+        "",
+        "Use these prompts with Nano Banana (Gemini app or Gemini API with a billing-enabled",
+        "key). Attach the matching reference sheets from `design/reference/model-sheets/`:",
+        "",
+        "- Male assets: `hero-reference.jpg` (top row), `model-age-30.jpg` (top row), `model-athletic-unaged.jpg` (top row)",
+        "- Female assets: `hero-reference.jpg` (bottom row), `model-age-30.jpg` (bottom row), `model-athletic-unaged.jpg` (bottom row)",
+        "",
+        "Save the finished renders as `web/assets/evolution/<id>.webp` (3:4 portrait,",
+        "ideally 1024x1536 or larger; PNG/JPG are accepted too — any file matching `<id>.*`).",
+        "Then re-run `python scripts/generate_evolution_assets.py --dry-run` to see what is",
+        "still missing.",
+        "",
+    ]
+    by_cat: dict[str, list[dict]] = {}
+    for asset in CATALOG:
+        by_cat.setdefault(asset["category"], []).append(asset)
+    titles = {"starts": "Starting body types (8)", "goals": "Goal references (8)", "tiers": "Tier stages (10)"}
+    for cat in ("tiers", "starts", "goals"):
+        lines += [f"## {titles[cat]}", ""]
+        for asset in by_cat.get(cat, []):
+            lines += [
+                f"### `{asset['id']}` — `web/assets/evolution/{asset['id']}.webp`",
+                "",
+                f"References: {', '.join('`' + p.name + '`' for p in reference_files(asset['sex']))}",
+                "",
+                "```text",
+                build_prompt(asset),
+                "```",
+                "",
+            ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def select_assets(args) -> list[dict]:
+    items = CATALOG
+    if args.only:
+        wanted = {x.strip() for x in args.only.split(",") if x.strip()}
+        items = [a for a in items if a["id"] in wanted or any(w.endswith("-") and a["id"].startswith(w) for w in wanted)]
+        missing = [w for w in wanted if not any(a["id"] == w or (w.endswith("-") and a["id"].startswith(w)) for a in items)]
+        if missing:
+            raise SystemExit(f"Unknown --only ids: {', '.join(missing)}")
+    if args.category:
+        cats = {c.strip() for c in args.category.split(",") if c.strip()}
+        items = [a for a in items if a["category"] in cats]
+    if args.sex:
+        items = [a for a in items if a["sex"] == args.sex]
+    return items
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", help="Comma separated asset ids or prefixes (e.g. tier-bronze-male, goal-, start-soft-)")
+    parser.add_argument("--category", help="tiers | starts | goals (comma separated)")
+    parser.add_argument("--sex", choices=["male", "female"])
+    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Image model (default {DEFAULT_MODEL}); known: {', '.join(KNOWN_MODELS)}")
+    parser.add_argument("--size", default="2K", help="Requested image size: 1K | 2K | 4K (default 2K)")
+    parser.add_argument("--aspect", default="3:4")
+    parser.add_argument("--out", default=str(OUT_DIR))
+    parser.add_argument("--sleep", type=float, default=4.0, help="Delay between requests in seconds")
+    parser.add_argument("--retries", type=int, default=2)
+    parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--force", action="store_true", help="Regenerate even if the output file exists")
+    parser.add_argument("--keep-raw", action="store_true", help="Keep the untouched API image in design/generated-raw/")
+    parser.add_argument("--dry-run", action="store_true", help="Only write the prompt pack and print the plan")
+    parser.add_argument("--export-prompts", metavar="PATH", help="Write the markdown prompt pack to PATH (default design/evolution-asset-prompts.md)")
+    args = parser.parse_args(argv)
+
+    out_dir = Path(args.out)
+    if not out_dir.is_absolute():
+        out_dir = ROOT / out_dir
+
+    if args.export_prompts or args.dry_run:
+        pack_path = ROOT / args.export_prompts if args.export_prompts and not Path(args.export_prompts).is_absolute() else (Path(args.export_prompts) if args.export_prompts else PROMPT_PACK)
+        export_prompt_pack(pack_path)
+        print(f"Prompt pack written: {pack_path}")
+
+    assets = select_assets(args)
+    todo = [a for a in assets if args.force or not (out_dir / f"{a['id']}.webp").exists()]
+    print(f"Model: {args.model} | size: {args.size} | selected: {len(assets)} | to generate: {len(todo)}")
+    for a in assets:
+        status = "generate" if a in todo else "skip (exists)"
+        print(f"  - {a['id']:<28} [{a['category']}, {a['sex']}] {status}")
+
+    if args.dry_run:
+        print("\nDry run complete — no API calls were made.")
+        return 0
+    if not todo:
+        print("Nothing to generate.")
+        return 0
+
+    key = read_env_key()
+    if not key:
+        print("ERROR: GEMINI_API_KEY is not set (environment or .env).", file=sys.stderr)
+        return 2
+
+    started = time.time()
+    failures: list[tuple[str, str]] = []
+    for index, asset in enumerate(todo, 1):
+        target = out_dir / f"{asset['id']}.webp"
+        print(f"[{index}/{len(todo)}] {asset['id']} ...", flush=True)
+        t0 = time.time()
+        try:
+            raw, mime = generate(asset, key=key, model=args.model, size=args.size, aspect=args.aspect,
+                                 retries=args.retries, timeout=args.timeout)
+            raw_path = (ROOT / "design" / "generated-raw" / asset["id"]) if args.keep_raw else None
+            size = save_render(raw, target, raw_path)
+            kb = target.stat().st_size // 1024
+            print(f"    saved {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target} "
+                  f"({size[0]}x{size[1]}, {kb} KB, {time.time() - t0:.1f}s, source {mime})", flush=True)
+        except FatalAPIError as exc:
+            msg = str(exc)
+            print(f"    FAILED: {msg}", flush=True)
+            failures.append((asset["id"], msg))
+            if "ZERO free-tier quota" in msg or "API key rejected" in msg:
+                print("\nStopping: fix the API key / billing and re-run. Already-generated files are kept.", file=sys.stderr)
+                break
+        if index < len(todo) and args.sleep > 0:
+            time.sleep(args.sleep)
+
+    elapsed = time.time() - started
+    print(f"\nDone in {elapsed:.0f}s — generated {len(todo) - len(failures)}/{len(todo)}")
+    if failures:
+        print("Failures:")
+        for aid, msg in failures:
+            print(f"  - {aid}: {msg[:200]}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
