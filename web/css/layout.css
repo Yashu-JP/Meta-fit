@@ -50,7 +50,6 @@
 
 .sidebar-foot { display: flex; flex-direction: column; gap: .6rem; padding-top: .5rem; }
 .side-card { display: flex; gap: .55rem; padding: .7rem .72rem; border-radius: 16px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .12); transition: opacity .2s; }
-.side-card.is-demo { background: linear-gradient(140deg, rgba(206, 174, 159, .28), rgba(206, 174, 159, .1)); border-color: rgba(236, 208, 190, .32); }
 .side-card-icon { width: 28px; height: 28px; border-radius: 9px; background: rgba(255, 255, 255, .14); display: inline-flex; align-items: center; justify-content: center; color: var(--apricot-soft); flex: 0 0 auto; }
 .side-card-text { display: flex; flex-direction: column; gap: .12rem; min-width: 0; }
 .side-card-text strong { font-size: .75rem; color: #FBF5EF; line-height: 1.3; }

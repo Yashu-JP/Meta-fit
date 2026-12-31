@@ -11,7 +11,7 @@ const SIDE_GROUPS = [
   ] },
   { label: 'Intelligence', items: [
     { key: 'nutrition', label: 'Nutrition', icon: 'apple', href: '#/app/nutrition' },
-    { key: 'anatomy', label: 'Body Anatomy', icon: 'body', href: '#/app/anatomy' },
+    { key: 'anatomy', label: '3D Evolution', icon: 'body', href: '#/app/anatomy' },
     { key: 'workouts', label: 'Workout Planner', icon: 'dumbbell', href: '#/app/workouts' },
     { key: 'activity', label: 'Activity Tracker', icon: 'route', href: '#/app/activity' },
     { key: 'insights', label: 'AI Insights', icon: 'sparkles', href: '#/app/insights' },
@@ -24,7 +24,7 @@ const SIDE_GROUPS = [
 const BOTTOM_ITEMS = [
   { key: 'home', label: 'Home', icon: 'home', href: '#/app/home' },
   { key: 'nutrition', label: 'Nutrition', icon: 'apple', href: '#/app/nutrition' },
-  { key: 'anatomy', label: 'Anatomy', icon: 'body', href: '#/app/anatomy' },
+  { key: 'anatomy', label: 'Evolve', icon: 'body', href: '#/app/anatomy' },
   { key: 'workouts', label: 'Workouts', icon: 'dumbbell', href: '#/app/workouts' },
   { key: 'activity', label: 'Activity', icon: 'route', href: '#/app/activity' },
   { key: 'insights', label: 'Insights', icon: 'sparkles', href: '#/app/insights' },

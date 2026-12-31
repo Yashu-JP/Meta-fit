@@ -55,7 +55,12 @@ def init_db() -> None:
 # Lightweight additive migrations for existing SQLite databases (create_all never alters tables).
 _ADDITIVE_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "users": [("password_hash", "VARCHAR(255)")],
-    "profiles": [("body_fat_pct", "FLOAT")],
+    "profiles": [
+        ("body_fat_pct", "FLOAT"),
+        ("muscle_mass_pct", "FLOAT"),
+        ("body_build", "VARCHAR(32)"),
+        ("body_photo_url", "TEXT"),
+    ],
 }
 
 

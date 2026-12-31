@@ -14,12 +14,11 @@ ALGORITHM = "HS256"
 COOKIE_NAME = "metafit_token"
 
 
-def create_access_token(user_id: int, *, is_demo: bool = False, email: str = "") -> str:
+def create_access_token(user_id: int, *, email: str = "") -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "email": email,
-        "demo": is_demo,
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
         "iss": "metafit",

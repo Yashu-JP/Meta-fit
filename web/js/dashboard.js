@@ -5,6 +5,7 @@ import { compact } from './charts.js';
 import { loadingHtml, errorHtml, bindRetry, emptyState } from './ui.js';
 import { mountMiniAvatar3D } from './anatomy3d.js';
 import { mountHomeMapWidget } from './steptracker.js';
+import { openAthleteCard } from './athletecard.js';
 
 function pct(value) {
   const n = Number(value);
@@ -101,7 +102,7 @@ export async function render(page, ctx) {
   }).join('');
 
   page.innerHTML = `<div class="stack">
-    <section class="home-hero">
+    <section class="home-hero home-hero-clickable" id="home-hero-card-trigger" role="button" tabindex="0" aria-label="Open your 360 degree athlete profile card">
       <div class="home-hero-copy">
         <span class="eyebrow">${escapeHtml(data.date_label || greeting(first))}</span>
         <h2>${escapeHtml(overview.headline || greeting(first) + ' \u2014 here is today at a glance')}</h2>
@@ -111,13 +112,14 @@ export async function render(page, ctx) {
           <span class="chip">${icon('flame', 13)} ${num(nut.calories)} kcal in</span>
           <span class="chip">${icon('footsteps', 13)} ${num(act.steps)} steps</span>
           <span class="chip">${icon('sparkles', 13)} Confidence: ${escapeHtml(overview.confidence_label || '\u2014')}</span>
+          <span class="chip home-hero-card-hint">${icon('rotate', 13)} Tap for 360° Athlete Card</span>
         </div>
       </div>
       <div class="home-score" role="group" aria-label="Fitness progress index">
         <small>Fitness progress index</small>
         <strong>${Math.round(overall)}<span>/100</span></strong>
         <b>${escapeHtml(progress.label || 'Building baseline')}</b>
-        <p>Adherence across nutrition, movement, training and recovery.</p>
+        <p>Click this bar to open your turning 360° card.</p>
       </div>
     </section>
 
@@ -143,9 +145,9 @@ export async function render(page, ctx) {
         <section class="card">
           <div class="card-head">
             <div>
-              <span class="eyebrow">360° Live Avatar &amp; Google Maps</span>
-              <h3>Your connected body &amp; live route map</h3>
-              <p class="card-sub">Live 3D virtual anatomy tuned to your profile alongside your real-time GPS &amp; Google Maps tracker.</p>
+              <span class="eyebrow">Live 3D Avatar &amp; Google Maps</span>
+              <h3>Your evolving body &amp; live route map</h3>
+              <p class="card-sub">Your 3D model upgrades automatically from your workouts, meals and movement alongside the real-time GPS tracker.</p>
             </div>
           </div>
           <div class="home-connected-grid">
@@ -156,7 +158,7 @@ export async function render(page, ctx) {
                 <div><small>Muscle</small><strong>${comp.muscle_mass_pct != null ? `${num(comp.muscle_mass_pct, 1)}%` : '—'}</strong><span>${comp.muscle_mass_kg != null ? `${num(comp.muscle_mass_kg, 1)} kg` : ''}</span></div>
                 <div><small>Weight</small><strong>${wgt.current_kg != null ? formatWeight(wgt.current_kg) : '—'}</strong><span>${escapeHtml(comp.build || '')}</span></div>
               </div>
-              <a class="btn btn-primary btn-sm" href="#/app/anatomy">${icon('body', 14)} Open 360° Anatomy &amp; Compare</a>
+              <a class="btn btn-primary btn-sm" href="#/app/anatomy">${icon('body', 14)} Open 3D Evolution</a>
             </div>
             <div id="home-map-widget" class="home-map-box"></div>
           </div>
@@ -291,6 +293,13 @@ export async function render(page, ctx) {
 
   page.querySelector('[data-open-ai]')?.addEventListener('click', () => ctx.openAi('How am I doing today?'));
 
+  const heroTrigger = page.querySelector('#home-hero-card-trigger');
+  const launchCard = () => openAthleteCard({ data, profile: state.profile });
+  heroTrigger?.addEventListener('click', launchCard);
+  heroTrigger?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launchCard(); }
+  });
+
   const avatarHost = page.querySelector('#home-avatar-3d');
   const mapHost = page.querySelector('#home-map-widget');
   let miniAvatar = null;
@@ -298,20 +307,27 @@ export async function render(page, ctx) {
   let disposed = false;
 
   if (avatarHost) {
-    mountMiniAvatar3D(avatarHost, {
-      gender: comp.sex_basis === 'female' ? 'female' : (state.profile?.gender === 'female' ? 'female' : 'male'),
-      heightCm: comp.height_cm || state.profile?.height_cm || 175,
-      weightKg: comp.weight_kg || wgt.current_kg || 74,
-      bodyFatPct: comp.body_fat_pct ?? 18,
-      muscleMassPct: comp.muscle_mass_pct ?? 42,
-      age: state.profile?.age || 28,
-      build: comp.build || 'athletic',
-      layer: 'muscles',
-      autoRotate: true,
-    }).then((handle) => {
+    (async () => {
+      let evo = null;
+      try { evo = await api('/anatomy/evolution'); } catch (e) { console.warn('evolution preload', e); }
+      if (disposed || !avatarHost.isConnected) return;
+      const a = evo?.avatar || {};
+      const handle = await mountMiniAvatar3D(avatarHost, {
+        gender: a.gender || (comp.sex_basis === 'female' ? 'female' : state.profile?.gender || 'male'),
+        heightCm: a.height_cm || comp.height_cm || state.profile?.height_cm || 175,
+        weightKg: a.weight_kg || comp.weight_kg || wgt.current_kg || 74,
+        bodyFatPct: a.body_fat_pct ?? comp.body_fat_pct ?? 18,
+        muscleMassPct: a.muscle_mass_pct ?? comp.muscle_mass_pct ?? 42,
+        age: a.age || state.profile?.age || 28,
+        build: a.build || comp.build || 'athletic',
+        goal: a.goal || state.profile?.primary_goal || 'healthy_tracking',
+        tier: evo?.tier?.id || 'bronze',
+        layer: 'surface',
+        autoRotate: true,
+      });
       if (disposed) handle?.dispose?.();
       else miniAvatar = handle;
-    });
+    })();
   }
 
   if (mapHost) {

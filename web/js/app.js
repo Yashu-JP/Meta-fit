@@ -79,7 +79,7 @@ export async function api(path, { method = 'GET', body = undefined, form = null,
 }
 
 export async function loadConfig() {
-  try { state.config = await api('/config/public', { auth: false }); } catch { state.config = state.config || { app_name: 'Meta-fit', version: '1.0.0', google_oauth_configured: false, maps: { provider: 'vector_preview', api_key: null }, ai_configured: false, ai_label: 'Meta-fit rules engine', features: {} }; }
+  try { state.config = await api('/config/public', { auth: false }); } catch { state.config = state.config || { app_name: 'Meta-fit', version: '1.0.0', google_oauth_configured: false, maps: { provider: 'google_embed', api_key: null }, ai_configured: false, ai_label: 'Meta-fit rules engine', features: {} }; }
   return state.config;
 }
 
@@ -306,7 +306,7 @@ export async function rerender() { await route(true); }
 // ---------------------------------------------------------------------------
 // Router + shell lifecycle
 // ---------------------------------------------------------------------------
-const PAGE_TITLES = { home: 'Home', nutrition: 'Nutrition', anatomy: 'Body Anatomy', workouts: 'Workout Planner', activity: 'Activity Tracker', insights: 'AI Insights', analytics: 'Analytics', settings: 'Profile & Settings' };
+const PAGE_TITLES = { home: 'Home', nutrition: 'Nutrition', anatomy: '3D Evolution', workouts: 'Workout Planner', activity: 'Activity Tracker', insights: 'AI Insights', analytics: 'Analytics', settings: 'Profile & Settings' };
 
 export function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -333,7 +333,7 @@ export async function route(force = false) {
       else if (!onboarded) target = '#/onboarding';
     } else if (parsed.area === 'onboarding') {
       if (!authed) target = '#/login';
-      else if (onboarded) target = '#/app/home';
+      else if (onboarded && parsed.query?.edit !== '1') target = '#/app/home';
     } else if (parsed.area === 'login') {
       if (authed) target = onboarded ? '#/app/home' : '#/onboarding';
     }

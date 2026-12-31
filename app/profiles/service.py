@@ -285,8 +285,12 @@ def calculate_composition(profile: Profile) -> dict:
         base_ratio = 0.56 if sex_key == "male" else (0.50 if sex_key == "female" else 0.53)
         age_adj = max(-0.06, min(0.02, (30 - age_val) * 0.0014))
         ratio = base_ratio + age_adj
-        muscle_mass_kg = round(lean_mass * ratio, 1)
-        muscle_mass_pct = round((muscle_mass_kg / weight) * 100, 1)
+        if profile.muscle_mass_pct is not None:
+            muscle_mass_pct = round(max(18.0, min(60.0, float(profile.muscle_mass_pct))), 1)
+            muscle_mass_kg = round(weight * muscle_mass_pct / 100.0, 1)
+        else:
+            muscle_mass_kg = round(lean_mass * ratio, 1)
+            muscle_mass_pct = round((muscle_mass_kg / weight) * 100, 1)
         bone_mass_kg = round(lean_mass * 0.15, 1)
         # Body water ~73% of lean mass
         water_pct = round(max(38.0, min(70.0, (lean_mass * 0.73 / weight) * 100)), 1)
@@ -305,7 +309,7 @@ def calculate_composition(profile: Profile) -> dict:
         offset = {"male": 5, "female": -161}.get(sex_key, -78)
         bmr = round(10 * weight + 6.25 * height - 5 * age + offset)
 
-    build = _body_build_label(bmi, pct, ffmi, sex_key)
+    build = profile.body_build if profile.body_build in {"skinny", "slim", "athletic", "bodybuilder", "heavier"} else _body_build_label(bmi, pct, ffmi, sex_key)
     ideal_muscle_range = {"male": [36, 48], "female": [28, 39]}.get(sex_key, [32, 44])
     measurements = estimate_measurements_cm(height, weight, pct, muscle_mass_pct, sex_key)
     projection = _goal_projection(weight, height, pct, muscle_mass_pct, profile.primary_goal, sex_key, profile.target_weight_kg)
@@ -367,6 +371,9 @@ def serialize_profile(profile: Profile, user: User) -> dict:
         "current_weight_kg": profile.current_weight_kg,
         "target_weight_kg": profile.target_weight_kg,
         "body_fat_pct": profile.body_fat_pct,
+        "muscle_mass_pct": profile.muscle_mass_pct,
+        "body_build": profile.body_build,
+        "body_photo_url": profile.body_photo_url,
         "units": profile.units,
         "calorie_intake": profile.calorie_intake,
         "maintenance_calories": profile.maintenance_calories,

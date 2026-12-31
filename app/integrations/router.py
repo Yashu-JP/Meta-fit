@@ -24,9 +24,9 @@ def public_config():
         "ai_provider": provider["provider"],
         "ai_label": provider["label"],
         "ai_configured": provider["configured"],
-        "maps": {"provider": "google" if settings.maps_configured else "vector_preview", "api_key": settings.google_maps_api_key or None},
+        "maps": {"provider": "google" if settings.maps_configured else "google_embed", "api_key": settings.google_maps_api_key or None},
         "uploads": {"max_mb": settings.max_upload_mb},
-        "features": {"food_photo_vision": provider["configured"], "google_maps": settings.maps_configured, "device_sync": False},
+        "features": {"food_photo_vision": provider["configured"], "body_photo_vision": provider["configured"], "google_maps": True, "google_maps_js": settings.maps_configured, "device_sync": False},
     }
 
 

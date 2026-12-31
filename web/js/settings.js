@@ -224,7 +224,11 @@ export async function render(page, ctx) {
           <label class="field"><span class="field-label">Units</span>${sel('units', p.units || 'metric', [['metric', 'Metric (kg, km, cm)'], ['imperial', 'Imperial (lb, mi, in)']])}</label>
           <label class="field"><span class="field-label">Activity level</span>${sel('activity_level', p.activity_level || 'moderately_active', ACTIVITY_LEVELS)}</label>
           <label class="field"><span class="field-label">Workout experience</span>${sel('workout_experience', p.workout_experience || 'beginner', EXPERIENCE)}</label>
-          <label class="field"><span class="field-label">Body fat % <span class="optional">optional, measured</span></span><input class="input" name="body_fat_pct" type="number" min="3" max="70" step="0.1" placeholder="e.g. 18.5" value="${p.body_fat_pct ?? ''}"><span class="field-hint">Leave blank to estimate from BMI, age and sex. Used by the anatomy figure.</span></label>
+          <label class="field"><span class="field-label">Body fat % <span class="optional">optional, measured</span></span><input class="input" name="body_fat_pct" type="number" min="3" max="70" step="0.1" placeholder="e.g. 18.5" value="${p.body_fat_pct ?? ''}"><span class="field-hint">Leave blank to estimate from BMI, age and sex. Feeds your 3D Evolution model.</span></label>
+          <div class="field span-2" style="justify-content:flex-end;display:flex;align-items:flex-end;gap:.5rem;flex-wrap:wrap">
+            <a class="btn btn-ai btn-sm" href="#/onboarding?edit=1">${icon('edit', 15)} Edit profile setup</a>
+            <a class="btn btn-soft btn-sm" href="#/app/anatomy">${icon('body', 15)} Open 3D Evolution</a>
+          </div>
         </div>
         ${p.composition ? `<div class="metric-strip">
           <div><small>Body fat</small><strong>${num(p.composition.body_fat_pct, 1)}%</strong><span>${escapeHtml(p.composition.body_fat_estimated ? 'Estimated' : p.composition.body_fat_category || '')}</span></div>

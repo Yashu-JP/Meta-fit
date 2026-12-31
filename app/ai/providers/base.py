@@ -15,6 +15,22 @@ Return ONLY a compact JSON object with keys:
 - notes (one short sentence about uncertainty or visible ingredients)
 Do not return markdown. If the image does not contain food, return {"food_name": "", "weight_g": 0, "meal_type": "snack", "confidence": 0, "notes": "No food detected"}."""
 
+BODY_VISION_PROMPT = """You are a fitness body-composition estimation assistant analyzing one or more user body photos (e.g. front, side, back 360° views) to configure a parametric 3D virtual anatomy model.
+These are visual approximations for fitness visualization, NOT medical diagnoses.
+Return ONLY a compact JSON object with these exact keys (no markdown fences):
+- person_detected (boolean)
+- sex_estimate ("male" or "female" or null)
+- estimated_age (number 15..85 or null)
+- estimated_height_cm (number 135..220 or null, only rough estimate if full body visible)
+- estimated_weight_kg (number 35..200 or null, rough estimate if full body visible)
+- body_fat_pct (number 4..55, realistic visual estimate)
+- muscle_mass_pct (number 20..56, skeletal muscle % of body weight)
+- build (one of: "skinny", "slim", "athletic", "bodybuilder", "heavier")
+- measurements_cm (object with optional rough estimates for neck, shoulders, chest, waist, hips, bicep, thigh, calf — numbers or null)
+- confidence (number 0..1)
+- notes (one or two concise sentences noting visible physique traits and reminding the user they can adjust any number manually)
+If no human body is clearly visible, return {"person_detected": false, "confidence": 0, "notes": "No full or partial body clearly visible. Please upload a clear photo or enter measurements manually."}."""
+
 
 def parse_json_object(text: str) -> dict[str, Any] | None:
     if not text:
@@ -107,6 +123,26 @@ class GeminiProvider(TextProvider, VisionProvider):
             "notes": str(parsed.get("notes") or "").strip() or None,
             "provider": "Gemini vision",
         }
+
+    async def analyze_body_images(self, images: list[tuple[bytes, str, str]], hints: dict | None = None) -> dict | None:
+        import base64
+
+        parts: list[dict] = []
+        for raw, content_type, label in images[:4]:
+            parts.append({"text": f"Photo view: {label}"})
+            parts.append({"inline_data": {"mime_type": content_type or "image/jpeg", "data": base64.b64encode(raw).decode("ascii")}})
+        prompt = BODY_VISION_PROMPT
+        if hints:
+            clean_hints = {k: v for k, v in hints.items() if v not in (None, "", 0)}
+            if clean_hints:
+                prompt += f"\nOptional user-provided context (trust these over visual guesses when supplied): {json.dumps(clean_hints)}"
+        parts.append({"text": prompt})
+        text = await self._call(parts, None, 550, timeout=45.0)
+        parsed = parse_json_object(text or "")
+        if not parsed:
+            return None
+        parsed["provider"] = "Gemini Vision"
+        return parsed
 
 
 class GrokProvider(TextProvider, VisionProvider):

@@ -9,6 +9,22 @@ const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
+// Evolution tier palette shared by the pedestal aura and the frontend badges.
+export const TIER_COLORS = {
+  bronze: '#C98A5B',
+  silver: '#C7D0DB',
+  gold: '#E6C15A',
+  platinum: '#9ADDE3',
+  diamond: '#B7A6FF',
+};
+
+export function tierColor(value) {
+  const key = typeof value === 'string' ? value.toLowerCase() : '';
+  if (TIER_COLORS[key]) return TIER_COLORS[key];
+  if (/^#[0-9a-f]{6}$/i.test(String(value || ''))) return value;
+  return TIER_COLORS.bronze;
+}
+
 export const BUILD_PRESETS = {
   skinny: { muscleMult: 0.78, fatOffset: -3.5, frameMult: 0.90, shoulderMult: 0.92, waistMult: 0.90, label: 'Skinny', sub: 'Ectomorph' },
   slim: { muscleMult: 0.90, fatOffset: -1.5, frameMult: 0.95, shoulderMult: 0.96, waistMult: 0.94, label: 'Slim', sub: 'Lean build' },
@@ -19,19 +35,22 @@ export const BUILD_PRESETS = {
 
 // Shared deterministic composition estimator (mirrors app/profiles/service.py)
 export function estimateComposition({ gender = 'male', heightCm = 175, weightKg = 74, age = 28, bodyFatPct = null, musclePctOverride = null, goal = 'healthy_tracking', targetWeightKg = null } = {}) {
-  const sex = gender === 'female' ? 'female' : 'male';
-  const h = clamp(Number(heightCm) || (sex === 'female' ? 165 : 178), 120, 230);
-  const w = clamp(Number(weightKg) || (sex === 'female' ? 60 : 75), 35, 250);
+  const rawGender = String(gender || 'male').toLowerCase();
+  const neutralGender = ['non_binary', 'nonbinary', 'prefer_not_to_say', 'neutral', 'other', 'any'].includes(rawGender);
+  const sex = rawGender === 'female' ? 'female' : (neutralGender ? 'neutral' : 'male');
+  const isNeutral = sex === 'neutral';
+  const h = clamp(Number(heightCm) || (sex === 'female' ? 165 : isNeutral ? 171 : 178), 120, 230);
+  const w = clamp(Number(weightKg) || (sex === 'female' ? 60 : isNeutral ? 68 : 75), 35, 250);
   const a = clamp(Number(age) || 28, 13, 100);
   const bmi = w / ((h / 100) ** 2);
-  const sexVal = sex === 'male' ? 1 : 0;
+  const sexVal = sex === 'male' ? 1 : (isNeutral ? 0.5 : 0);
   const deurenberg = clamp(1.2 * bmi + 0.23 * a - 10.8 * sexVal - 5.4, 3.5, 58);
   const bf = bodyFatPct != null && Number.isFinite(Number(bodyFatPct))
     ? clamp(Number(bodyFatPct), 3, 65)
     : Math.round(deurenberg * 10) / 10;
   const fatMass = w * (bf / 100);
   const leanMass = Math.max(20, w - fatMass);
-  const baseRatio = sex === 'male' ? 0.56 : 0.50;
+  const baseRatio = sex === 'male' ? 0.56 : (isNeutral ? 0.53 : 0.50);
   const ageAdj = clamp((30 - a) * 0.0014, -0.06, 0.02);
   const autoMuscleKg = leanMass * (baseRatio + ageAdj);
   const autoMusclePct = (autoMuscleKg / w) * 100;
@@ -44,60 +63,72 @@ export function estimateComposition({ gender = 'male', heightCm = 175, weightKg 
   const ffmi = leanMass / ((h / 100) ** 2);
   const bmr = Math.round(370 + 21.6 * leanMass);
 
-  // Anthropometric tape estimates
+  // Anthropometric tape estimates (neutral blends the female & male models)
   const isF = sex === 'female';
-  const hScale = h / (isF ? 165 : 177);
-  const fatDelta = bf - (isF ? 24 : 17);
-  const musDelta = mmPct - (isF ? 33 : 42);
-  const mScale = clamp((bmi / (isF ? 22 : 23.5)) ** 0.42, 0.84, 1.32);
   const r1 = (x) => Math.round(Math.max(10, x) * 10) / 10;
   const rd1 = (x) => Math.round(x * 10) / 10;
-  const meas = isF ? {
-    neck: r1((31.5 + fatDelta * 0.14 + musDelta * 0.08) * (hScale ** 0.35)),
-    shoulders: r1((98 + musDelta * 0.55 + fatDelta * 0.25) * hScale * (mScale ** 0.45)),
-    chest: r1((88 + fatDelta * 0.58 + musDelta * 0.42) * hScale * (mScale ** 0.4)),
-    waist: r1((70 + fatDelta * 0.95 - musDelta * 0.15) * hScale * (mScale ** 0.45)),
-    hips: r1((96 + fatDelta * 0.85 + musDelta * 0.35) * hScale * (mScale ** 0.42)),
-    bicep: r1((27.5 + musDelta * 0.42 + fatDelta * 0.22) * (hScale ** 0.45)),
-    thigh: r1((55.5 + fatDelta * 0.52 + musDelta * 0.48) * hScale * (mScale ** 0.4)),
-    calf: r1((35 + musDelta * 0.24 + fatDelta * 0.16) * (hScale ** 0.45)),
-  } : {
-    neck: r1((37.5 + fatDelta * 0.18 + musDelta * 0.14) * (hScale ** 0.35)),
-    shoulders: r1((114 + musDelta * 0.82 + fatDelta * 0.28) * hScale * (mScale ** 0.45)),
-    chest: r1((98 + musDelta * 0.72 + fatDelta * 0.52) * hScale * (mScale ** 0.42)),
-    waist: r1((82 + fatDelta * 1.12 - musDelta * 0.16) * hScale * (mScale ** 0.45)),
-    hips: r1((95.5 + fatDelta * 0.68 + musDelta * 0.32) * hScale * (mScale ** 0.38)),
-    bicep: r1((33.5 + musDelta * 0.62 + fatDelta * 0.20) * (hScale ** 0.45)),
-    thigh: r1((56.5 + musDelta * 0.56 + fatDelta * 0.44) * hScale * (mScale ** 0.42)),
-    calf: r1((36.8 + musDelta * 0.28 + fatDelta * 0.16) * (hScale ** 0.45)),
+  const tapeFor = (asFemale) => {
+    const hScale = h / (asFemale ? 165 : 177);
+    const fatDelta = bf - (asFemale ? 24 : 17);
+    const musDelta = mmPct - (asFemale ? 33 : 42);
+    const mScale = clamp((bmi / (asFemale ? 22 : 23.5)) ** 0.42, 0.84, 1.32);
+    return asFemale ? {
+      neck: r1((31.5 + fatDelta * 0.14 + musDelta * 0.08) * (hScale ** 0.35)),
+      shoulders: r1((98 + musDelta * 0.55 + fatDelta * 0.25) * hScale * (mScale ** 0.45)),
+      chest: r1((88 + fatDelta * 0.58 + musDelta * 0.42) * hScale * (mScale ** 0.4)),
+      waist: r1((70 + fatDelta * 0.95 - musDelta * 0.15) * hScale * (mScale ** 0.45)),
+      hips: r1((96 + fatDelta * 0.85 + musDelta * 0.35) * hScale * (mScale ** 0.42)),
+      bicep: r1((27.5 + musDelta * 0.42 + fatDelta * 0.22) * (hScale ** 0.45)),
+      thigh: r1((55.5 + fatDelta * 0.52 + musDelta * 0.48) * hScale * (mScale ** 0.4)),
+      calf: r1((35 + musDelta * 0.24 + fatDelta * 0.16) * (hScale ** 0.45)),
+    } : {
+      neck: r1((37.5 + fatDelta * 0.18 + musDelta * 0.14) * (hScale ** 0.35)),
+      shoulders: r1((114 + musDelta * 0.82 + fatDelta * 0.28) * hScale * (mScale ** 0.45)),
+      chest: r1((98 + musDelta * 0.72 + fatDelta * 0.52) * hScale * (mScale ** 0.42)),
+      waist: r1((82 + fatDelta * 1.12 - musDelta * 0.16) * hScale * (mScale ** 0.45)),
+      hips: r1((95.5 + fatDelta * 0.68 + musDelta * 0.32) * hScale * (mScale ** 0.38)),
+      bicep: r1((33.5 + musDelta * 0.62 + fatDelta * 0.20) * (hScale ** 0.45)),
+      thigh: r1((56.5 + musDelta * 0.56 + fatDelta * 0.44) * hScale * (mScale ** 0.42)),
+      calf: r1((36.8 + musDelta * 0.28 + fatDelta * 0.16) * (hScale ** 0.45)),
+    };
   };
+  let meas = tapeFor(isF);
+  if (isNeutral) {
+    const m = tapeFor(false);
+    const f = tapeFor(true);
+    meas = Object.fromEntries(Object.keys(m).map((k) => [k, rd1((m[k] + f[k]) / 2)]));
+  }
   meas.waist_to_hip = Math.round((meas.waist / meas.hips) * 100) / 100;
 
   let build = 'athletic';
   if (bmi < 18.8) build = 'skinny';
-  else if ((sex === 'male' && ffmi >= 22) || (sex === 'female' && ffmi >= 17.5)) build = 'bodybuilder';
-  else if ((sex === 'male' && bf >= 26 && bmi >= 27) || (sex === 'female' && bf >= 34 && bmi >= 27) || bmi >= 28.5) build = 'heavier';
+  else if ((sex === 'male' && ffmi >= 22) || (sex === 'female' && ffmi >= 17.5) || (isNeutral && ffmi >= 19.75)) build = 'bodybuilder';
+  else if ((sex === 'male' && bf >= 26 && bmi >= 27) || (sex === 'female' && bf >= 34 && bmi >= 27) || (isNeutral && bf >= 30 && bmi >= 27) || bmi >= 28.5) build = 'heavier';
   else if ((sex === 'male' && bf <= 15 && bmi < 22) || (sex === 'female' && bf <= 22 && bmi < 20.5) || bmi < 21.5) build = 'slim';
 
   // Goal projection
+  const leanBfFloor = sex === 'male' ? 10 : (isNeutral ? 14 : 18);
+  const bfHealthyLow = sex === 'male' ? 12 : (isNeutral ? 16 : 20);
+  const bfHealthyHigh = sex === 'male' ? 20 : (isNeutral ? 24 : 28);
+  const mmCeiling = sex === 'male' ? 52 : (isNeutral ? 47 : 43);
+  const idealMid = sex === 'male' ? 15 : (isNeutral ? 19 : 23);
   let goalW = Number(targetWeightKg) || w;
   let goalBf = bf;
   let goalMm = mmPct;
   let goalLabel = 'Athletic balance';
   if (goal === 'fat_loss') {
     goalW = targetWeightKg && targetWeightKg < w ? Number(targetWeightKg) : Math.max(45, w * 0.9);
-    goalBf = Math.max(sex === 'male' ? 10 : 18, bf - (sex === 'male' ? 5.5 : 5));
-    goalMm = Math.min(sex === 'male' ? 50 : 42, mmPct + 2.2);
+    goalBf = Math.max(leanBfFloor, bf - (sex === 'male' ? 5.5 : 5));
+    goalMm = Math.min(mmCeiling - 2, mmPct + 2.2);
     goalLabel = 'Leaner target';
   } else if (goal === 'muscle_gain') {
     goalW = targetWeightKg && targetWeightKg > w ? Number(targetWeightKg) : w * 1.06;
-    goalBf = clamp(bf, sex === 'male' ? 12 : 20, sex === 'male' ? 20 : 28);
-    goalMm = Math.min(sex === 'male' ? 52 : 43, mmPct + 4);
+    goalBf = clamp(bf, bfHealthyLow, bfHealthyHigh);
+    goalMm = Math.min(mmCeiling, mmPct + 4);
     goalLabel = 'Muscular target';
   } else {
-    const idealMid = sex === 'male' ? 15 : 23;
     goalBf = Math.abs(bf - idealMid) > 3 ? idealMid : bf;
-    goalMm = Math.min(sex === 'male' ? 48 : 40, mmPct + 2);
+    goalMm = Math.min(mmCeiling - 4, mmPct + 2);
   }
 
   return {
@@ -704,18 +735,21 @@ function createAvatar(THREE, shared, initialSex = 'male') {
   let lastLayerCfg = null;
   function updateMorph({ sex = 'male', heightCm = 178, weightKg = 75, bodyFatPct = 18, muscleMassPct = null, age = 28, build = 'athletic' }) {
     lastMorphArgs = { sex, heightCm, weightKg, bodyFatPct, muscleMassPct, age, build };
-    currentSex = sex === 'female' ? 'female' : 'male';
+    const rawSex = String(sex || 'male').toLowerCase();
+    const isNeutral = ['non_binary', 'nonbinary', 'prefer_not_to_say', 'neutral', 'other', 'any'].includes(rawSex);
+    currentSex = rawSex === 'female' ? 'female' : (isNeutral ? 'neutral' : 'male');
     const isF = currentSex === 'female';
+    const isN = currentSex === 'neutral';
     const preset = BUILD_PRESETS[build] || BUILD_PRESETS.athletic;
-    const refH = isF ? 165 : 178;
+    const refH = isF ? 165 : (isN ? 171 : 178);
     const hScale = clamp((Number(heightCm) || refH) / refH, 0.80, 1.24);
-    const refW = isF ? 60 : 75;
+    const refW = isF ? 60 : (isN ? 68 : 75);
     const w = Number(weightKg) || refW;
-    const refBf = isF ? 24 : 16;
+    const refBf = isF ? 24 : (isN ? 20 : 16);
     const bf = clamp((Number(bodyFatPct) ?? refBf) + (preset.fatOffset || 0) * 0.25, 6, 48);
     const fatFactor = clamp((bf - refBf) / 18, -0.55, 1.35);
 
-    const refMm = isF ? 33 : 42;
+    const refMm = isF ? 33 : (isN ? 38 : 42);
     const mm = Number(muscleMassPct) || refMm;
     const musFactor = clamp((mm / refMm) * preset.muscleMult, 0.72, 1.48);
 
@@ -723,17 +757,22 @@ function createAvatar(THREE, shared, initialSex = 'male') {
     const bmiFactor = clamp((w / refW) ** 0.32, 0.82, 1.32);
 
     // Height & overall silhouette scaling
+    const frameBase = isF ? 0.94 : (isN ? 0.97 : 1.0);
     root.scale.set(
-      (isF ? 0.94 : 1.0) * hScale * lerp(1, preset.frameMult, 0.45),
-      (isF ? 0.94 : 1.0) * hScale,
-      (isF ? 0.94 : 1.0) * hScale * lerp(1, preset.frameMult, 0.45),
+      frameBase * hScale * lerp(1, preset.frameMult, 0.45),
+      frameBase * hScale,
+      frameBase * hScale * lerp(1, preset.frameMult, 0.45),
     );
 
-    // Female vs male sexual dimorphism multipliers
-    const shoulderW = (isF ? 0.86 : 1.06) * preset.shoulderMult * lerp(1, musFactor, 0.35);
-    const waistW = (isF ? 0.82 : 0.98) * preset.waistMult * (1 + fatFactor * 0.24 + ageFactor * 0.08);
-    const hipW = (isF ? 1.14 : 0.95) * (1 + fatFactor * 0.16);
-    const gluteDepth = (isF ? 1.18 : 0.96) * (1 + fatFactor * 0.14) * lerp(1, musFactor, 0.25);
+    // Male / female / neutral (non-binary & prefer-not-to-say) silhouette multipliers
+    const shoulderBase = isF ? 0.86 : (isN ? 0.97 : 1.06);
+    const waistBase = isF ? 0.82 : (isN ? 0.91 : 0.98);
+    const hipBase = isF ? 1.14 : (isN ? 1.05 : 0.95);
+    const gluteBase = isF ? 1.18 : (isN ? 1.07 : 0.96);
+    const shoulderW = shoulderBase * preset.shoulderMult * lerp(1, musFactor, 0.35);
+    const waistW = waistBase * preset.waistMult * (1 + fatFactor * 0.24 + ageFactor * 0.08);
+    const hipW = hipBase * (1 + fatFactor * 0.16);
+    const gluteDepth = gluteBase * (1 + fatFactor * 0.14) * lerp(1, musFactor, 0.25);
 
     // Morph each muscle group smoothly without recreating geometries
     for (const p of morphableMuscleParts) {
@@ -748,7 +787,8 @@ function createAvatar(THREE, shared, initialSex = 'male') {
         mesh.scale.set(baseScale.x * lerp(1, shoulderW, 0.6) * pump, baseScale.y * lerp(1, musFactor, 0.5) * pump, baseScale.z * (1 + fatFactor * 0.18) * lerp(1, musFactor, 0.5) * pump);
       } else if (group === 'arm' || group === 'forearm') {
         mesh.position.set(basePos.x * lerp(1, shoulderW, 0.72), basePos.y, basePos.z);
-        const armScale = (isF ? 0.86 : 1.04) * lerp(0.95, musFactor, 0.65) * (1 + Math.max(0, fatFactor) * 0.16) * pump;
+        const armBase = isF ? 0.86 : (isN ? 0.95 : 1.04);
+        const armScale = armBase * lerp(0.95, musFactor, 0.65) * (1 + Math.max(0, fatFactor) * 0.16) * pump;
         mesh.scale.set(baseScale.x * armScale, baseScale.y, baseScale.z * armScale);
       } else if (group === 'abs') {
         const abDepth = clamp(1 - Math.max(0, fatFactor) * 0.45, 0.4, 1.15) * lerp(1, musFactor, 0.3);
@@ -761,14 +801,16 @@ function createAvatar(THREE, shared, initialSex = 'male') {
         mesh.position.set(basePos.x * hipW, basePos.y, basePos.z * lerp(1, gluteDepth, 0.4));
         mesh.scale.set(baseScale.x * hipW * pump, baseScale.y * lerp(1, gluteDepth, 0.3), baseScale.z * gluteDepth * pump);
       } else if (group === 'thigh') {
-        const thS = (isF ? 1.08 : 1.0) * lerp(0.95, musFactor, 0.55) * (1 + fatFactor * 0.18) * pump;
+        const thBase = isF ? 1.08 : (isN ? 1.04 : 1.0);
+        const thS = thBase * lerp(0.95, musFactor, 0.55) * (1 + fatFactor * 0.18) * pump;
         mesh.position.set(basePos.x * lerp(1, hipW, 0.4), basePos.y, basePos.z);
         mesh.scale.set(baseScale.x * thS, baseScale.y, baseScale.z * thS);
       } else if (group === 'calf') {
         const cS = lerp(0.95, musFactor, 0.45) * (1 + Math.max(0, fatFactor) * 0.1) * pump;
         mesh.scale.set(baseScale.x * cS, baseScale.y, baseScale.z * cS);
       } else if (group === 'back' || group === 'trap') {
-        const bkS = (isF ? 0.88 : 1.05) * lerp(0.92, musFactor, 0.6) * pump;
+        const bkBase = isF ? 0.88 : (isN ? 0.96 : 1.05);
+        const bkS = bkBase * lerp(0.92, musFactor, 0.6) * pump;
         mesh.position.set(basePos.x * lerp(1, shoulderW, 0.45), basePos.y, basePos.z);
         mesh.scale.set(baseScale.x * bkS, baseScale.y, baseScale.z * (1 + fatFactor * 0.1));
       } else {
@@ -782,7 +824,7 @@ function createAvatar(THREE, shared, initialSex = 'male') {
     pelvisCore.scale.set(hipW, 1, 1 + fatFactor * 0.18);
     surfTorso.scale.set(lerp(waistW, shoulderW, 0.42), 1, 1 + fatFactor * 0.28 + ageFactor * 0.08);
     shorts.scale.set(hipW * 1.02, 1, 1 + fatFactor * 0.22);
-    headGroup.scale.set(isF ? 0.94 : 1.0, isF ? 0.95 : 1.0, isF ? 0.94 : 1.0);
+    headGroup.scale.set(isF ? 0.94 : (isN ? 0.97 : 1.0), isF ? 0.95 : (isN ? 0.975 : 1.0), isF ? 0.94 : (isN ? 0.97 : 1.0));
 
     // Fat shell expansion scales visibly with body fat %
     const fatShellScale = 1 + clamp((bf - 8) / 28, 0.01, 0.34);
@@ -983,6 +1025,23 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
   const pedRight = makePedestal(0.56); pedRight.position.x = 0.62;
   scene.add(pedCenter, pedLeft, pedRight);
 
+  // Evolution tier aura (ring + soft halo + coloured glow light around the pedestal)
+  const auraColor = new THREE.Color(TIER_COLORS.bronze);
+  const auraMat = new THREE.MeshBasicMaterial({ color: auraColor, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const auraRing = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.94, 72), auraMat);
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.014;
+  scene.add(auraRing);
+  const auraHaloMat = new THREE.MeshBasicMaterial({ color: auraColor, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const auraHalo = new THREE.Mesh(new THREE.RingGeometry(0.28, 1.18, 72), auraHaloMat);
+  auraHalo.rotation.x = -Math.PI / 2;
+  auraHalo.position.y = 0.007;
+  scene.add(auraHalo);
+  const auraLight = new THREE.PointLight(auraColor, 0.85, 4.5, 2);
+  auraLight.position.set(0, 0.45, 0.7);
+  scene.add(auraLight);
+  const rimBase = new THREE.Color(0x745E78);
+
   // Avatars: primary + secondary (used in Male vs Female & Current vs Goal comparison)
   const avatarA = createAvatar(THREE, shared, 'male');
   const avatarB = createAvatar(THREE, shared, 'female');
@@ -1009,7 +1068,7 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
     build: 'athletic',
     goal: 'healthy_tracking',
     targetWeightKg: 72,
-    layer: 'muscles',
+    layer: 'surface',
     heatMode: 'load',
     heatColor: () => '#BE695B',
     region: 'all',
@@ -1018,10 +1077,13 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
     hoverId: null,
     showGuides: false,
     showFatShell: false,
+    tier: 'bronze',
+    aura: true,
   };
 
   let autoRotate = false;
   let tween = null;
+  let celebration = 0;
   let raf = 0;
   let disposed = false;
   let hovered = null;
@@ -1038,6 +1100,17 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
     pedLeft.visible = isCompare;
     pedRight.visible = isCompare;
     avatarB.root.visible = isCompare;
+
+    // Tier aura & pedestal ring reflect the current evolution rank
+    auraColor.set(tierColor(state.tier));
+    auraMat.color.copy(auraColor);
+    auraHaloMat.color.copy(auraColor);
+    auraLight.color.copy(auraColor);
+    rimMat.color.copy(rimBase).lerp(auraColor, 0.72);
+    const auraOn = state.aura !== false && !isCompare;
+    auraRing.visible = auraOn;
+    auraHalo.visible = auraOn;
+    auraLight.visible = auraOn;
 
     if (state.mode === 'single') {
       avatarA.root.position.set(0, 0, 0);
@@ -1213,6 +1286,23 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
     avatarA.tick(dt, elapsed);
     if (avatarB.root.visible) avatarB.tick(dt, elapsed + 0.7);
 
+    // Living tier aura + level-up burst animation
+    const auraPulse = 0.5 + 0.5 * Math.sin(elapsed * 2.1);
+    auraMat.opacity = 0.3 + auraPulse * 0.22 + (celebration > 0 ? celebration * 0.14 : 0);
+    auraHaloMat.opacity = 0.09 + auraPulse * 0.09 + (celebration > 0 ? celebration * 0.16 : 0);
+    auraLight.intensity = 0.7 + auraPulse * 0.35 + (celebration > 0 ? celebration * 1.8 : 0);
+    auraRing.rotation.z += dt * 0.2;
+    auraHalo.rotation.z -= dt * 0.12;
+    if (celebration > 0) {
+      celebration = Math.max(0, celebration - dt);
+      const kick = 1.4 - celebration;
+      auraRing.scale.setScalar(1 + kick * 0.85);
+      auraHalo.scale.setScalar(1 + kick * 1.25);
+    } else {
+      auraRing.scale.setScalar(1);
+      auraHalo.scale.setScalar(1);
+    }
+
     if (onAngleChange) {
       const off = camera.position.clone().sub(controls.target);
       const deg = ((Math.round((Math.atan2(off.x, off.z) * 180) / Math.PI) % 360) + 360) % 360;
@@ -1244,6 +1334,17 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
       if (avatarB.root.visible) avatarB.triggerPulse(ids);
       avatarA.applyLayerAndHeat(state);
     },
+    setTier(tier) {
+      state = { ...state, tier: tier || 'bronze' };
+      apply();
+    },
+    celebrate() {
+      celebration = 1.4;
+      const ids = [...new Set(avatarA.muscleMeshes.map((m) => m.userData.muscleId).filter(Boolean))];
+      avatarA.triggerPulse(ids);
+      if (avatarB.root.visible) avatarB.triggerPulse(ids);
+      avatarA.applyLayerAndHeat(state);
+    },
     getCurrentAngle() {
       const off = camera.position.clone().sub(controls.target);
       return ((Math.round((Math.atan2(off.x, off.z) * 180) / Math.PI) % 360) + 360) % 360;
@@ -1268,34 +1369,38 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
   };
 }
 
-// Compact auto-rotating 3D virtual avatar preview (for Home dashboard & Onboarding!)
+// Compact auto-rotating 3D virtual avatar preview (Home dashboard, Onboarding & Evolution page)
 export async function mountMiniAvatar3D(host, params = {}) {
   if (!host) return () => {};
-  host.innerHTML = `<div class="mini-3d-wrap"><canvas class="mini-3d-canvas" aria-label="3D virtual body preview"></canvas><div class="mini-3d-badge">360° Live</div></div>`;
+  host.innerHTML = `<div class="mini-3d-wrap"><canvas class="mini-3d-canvas" aria-label="3D virtual body preview"></canvas>${params.badge === false ? '' : `<div class="mini-3d-badge">${params.badge || '360° Live'}</div>`}</div>`;
   const canvas = host.querySelector('canvas');
   let ctrl = null;
   let disposed = false;
+  const gender = params.gender || 'male';
+  const fallbackFemale = gender === 'female';
   try {
     const THREE = await import('three');
     const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
-    if (disposed || !canvas.isConnected) return () => {};
+    if (disposed || !canvas.isConnected) return { update() {}, pulse() {}, dispose() {} };
     ctrl = mountAnatomy3D({
       THREE, OrbitControls, canvas,
       onSelect: params.onSelect || null,
       initialMode: params.mode || 'single',
     });
     ctrl.apply({
-      gender: params.gender === 'female' ? 'female' : 'male',
-      heightCm: params.heightCm || (params.gender === 'female' ? 165 : 178),
-      weightKg: params.weightKg || (params.gender === 'female' ? 60 : 75),
-      bodyFatPct: params.bodyFatPct ?? (params.gender === 'female' ? 24 : 18),
-      muscleMassPct: params.muscleMassPct ?? (params.gender === 'female' ? 34 : 42),
+      gender,
+      heightCm: params.heightCm || (fallbackFemale ? 165 : 178),
+      weightKg: params.weightKg || (fallbackFemale ? 60 : 75),
+      bodyFatPct: params.bodyFatPct ?? (fallbackFemale ? 24 : 18),
+      muscleMassPct: params.muscleMassPct ?? (fallbackFemale ? 34 : 42),
       age: params.age || 28,
       build: params.build || 'athletic',
-      layer: params.layer || 'muscles',
+      layer: params.layer || 'surface',
       goal: params.goal || 'healthy_tracking',
       targetWeightKg: params.targetWeightKg || null,
       heatColor: params.heatColor || (() => '#C46F5C'),
+      tier: params.tier || 'bronze',
+      aura: params.aura !== false,
     });
     ctrl.setAuto(params.autoRotate !== false);
     if (params.pulseIds?.length) ctrl.triggerPulse(params.pulseIds);
@@ -1306,6 +1411,11 @@ export async function mountMiniAvatar3D(host, params = {}) {
   return {
     update(next) { ctrl?.apply(next); },
     pulse(ids) { ctrl?.triggerPulse(ids); },
+    setTier(tier) { ctrl?.setTier?.(tier); },
+    celebrate() { ctrl?.celebrate?.(); },
+    flyTo(side, animate = true) { ctrl?.flyTo?.(side, animate); },
+    setAuto(on) { ctrl?.setAuto?.(on); },
+    resetView() { ctrl?.resetView?.(); },
     dispose() { disposed = true; ctrl?.dispose(); ctrl = null; },
   };
 }

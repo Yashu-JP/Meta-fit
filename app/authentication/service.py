@@ -99,7 +99,7 @@ def authenticate_user(db: Session, email: str, password: str) -> User:
     if not user or not user.is_active or not verify_password(password, user.password_hash):
         raise MetaFitError(401, "invalid_credentials", "Incorrect email or password. Please try again.")
     user.last_login_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    if not user.auth_provider or user.auth_provider == "demo":
+    if not user.auth_provider:
         user.auth_provider = "password"
     db.commit()
     db.refresh(user)

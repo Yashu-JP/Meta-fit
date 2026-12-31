@@ -17,7 +17,7 @@ function passwordStrength(value) {
   return ['Strong', 'strong'];
 }
 import { icon, logoSvg } from './icons.js';
-import { estimateComposition } from './anatomy3d.js';
+import { estimateComposition, mountMiniAvatar3D } from './anatomy3d.js';
 
 // ---------------------------------------------------------------------------
 // Legal content
@@ -29,7 +29,7 @@ const LEGAL = {
       <p><strong>Last updated:</strong> December 2026</p>
       <p>Meta-fit is a fitness coaching workspace. This policy explains what the app stores and how it is used in this deployment.</p>
       <h4>What we store</h4><ul><li>Account details (name, email, avatar) from Google sign-in or your onboarding form.</li><li>Profile details you enter: age, height, weight, goal, targets and preferences.</li><li>Records you create: meals, water, weigh-ins, workouts and activity sessions/routes.</li><li>A session cookie or local token to keep you signed in.</li></ul>
-      <h4>How it is used</h4><ul><li>To calculate your dashboard, targets, charts and coaching observations.</li><li>If a server-side AI provider key is configured, de-identified summaries or meal photos may be sent to that provider to refine text or estimate a photographed meal. Otherwise, everything runs deterministically on this server.</li><li>Google Maps is only loaded if a Maps browser key is configured; otherwise an illustrative vector map is drawn locally.</li></ul>
+      <h4>How it is used</h4><ul><li>To calculate your dashboard, targets, charts and coaching observations.</li><li>If a server-side AI provider key is configured, meal photos you choose to analyze may be sent to that provider to estimate nutrition. Otherwise, everything runs deterministically on this server.</li><li>Google Maps is embedded directly as a real HTML Google Map, with optional Google Maps JavaScript API support for live route polylines.</li></ul>
       <h4>What we never do</h4><ul><li>We do not sell your data or use it for advertising.</li><li>We do not invent measurements, heart-rate readings, sleep data or medical results.</li></ul>
       <h4>Your controls</h4><p>Export a full JSON copy of your records or permanently delete your account from Profile &amp; Settings. Passwords are stored only as salted PBKDF2 hashes and are never shown in plain text.</p>
       <p class="legal-note">This is a product template written for this project; have it reviewed for your jurisdiction before a public commercial launch.</p></div>`,
@@ -70,7 +70,7 @@ export async function renderLogin(page) {
         <div class="holo-orbit ho3"><span class="holo-node warm"></span></div>
         <div class="holo-core">${logoSvg(112)}</div>
         <div class="holo-pulse-line"></div>
-        <div class="holo-tag t1">Nutrition</div><div class="holo-tag t2">Anatomy</div><div class="holo-tag t3">Training</div><div class="holo-tag t4">Movement</div><div class="holo-tag t5">Recovery</div>
+        <div class="holo-tag t1">Nutrition</div><div class="holo-tag t2">3D Evolution</div><div class="holo-tag t3">Training</div><div class="holo-tag t4">Movement</div><div class="holo-tag t5">Recovery</div>
         <svg class="holo-sweep" viewBox="0 0 600 600"><defs><linearGradient id="sweepG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E1D7CC" stop-opacity=".55"/><stop offset="1" stop-color="#E1D7CC" stop-opacity="0"/></linearGradient></defs><path d="M300 300 L300 30 A270 270 0 0 1 535 165 Z" fill="url(#sweepG)"/></svg>
       </div>
       <div class="login-hero">
@@ -80,7 +80,7 @@ export async function renderLogin(page) {
       </div>
       <ul class="login-pillars">
         <li>${icon('apple', 18)}<div><strong>Nutrition intelligence</strong><span>Scan meals live and see calories, macros and micronutrients.</span></div></li>
-        <li>${icon('body', 18)}<div><strong>Realistic anatomy &amp; training</strong><span>Explore 25 muscles across male and female figures.</span></div></li>
+        <li>${icon('body', 18)}<div><strong>Evolving 3D avatar</strong><span>Your virtual body upgrades from Bronze to Diamond as you train.</span></div></li>
         <li>${icon('route', 18)}<div><strong>Map step tracker</strong><span>Count live steps and distance on a map as you walk.</span></div></li>
         <li>${icon('insights', 18)}<div><strong>One clear briefing</strong><span>Exact numbers grounded in your own logs.</span></div></li>
       </ul>
@@ -98,7 +98,7 @@ export async function renderLogin(page) {
           <button type="button" class="auth-tab" role="tab" aria-selected="false" data-auth-tab="signup">Create account</button>
         </div>
         <form id="auth-form" class="auth-form" novalidate>
-          <label class="field" id="auth-name-field" hidden><span class="field-label">Full name</span><input class="input" name="name" type="text" autocomplete="name" placeholder="e.g. Aarav Sen" maxlength="120"><span class="field-error" data-error-for="name" hidden></span></label>
+          <label class="field" id="auth-name-field" hidden><span class="field-label">Full name</span><input class="input" name="name" type="text" autocomplete="name" placeholder="Enter your full name" maxlength="120"><span class="field-error" data-error-for="name" hidden></span></label>
           <label class="field"><span class="field-label">Email address</span><input class="input" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><span class="field-error" data-error-for="email" hidden></span></label>
           <label class="field"><span class="field-label">Password</span>
             <span class="auth-password-wrap"><input class="input" name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" minlength="8" maxlength="128" required><button type="button" class="auth-eye" data-toggle-password aria-label="Show password">${icon('eye', 17)}</button></span>
@@ -251,6 +251,8 @@ const GOALS = [
 ];
 const ACTIVITY_FACTOR = { sedentary: 1.2, lightly_active: 1.375, moderately_active: 1.55, very_active: 1.725, athlete: 1.9 };
 
+const BUILD_LABELS = { skinny: 'Skinny', slim: 'Slim', athletic: 'Athletic', bodybuilder: 'Muscular', heavier: 'Heavier' };
+
 export async function renderOnboarding(page, ctx = {}) {
   const user = state.user || {};
   let profile = null;
@@ -270,7 +272,7 @@ export async function renderOnboarding(page, ctx = {}) {
     target_weight_kg: initial.target_weight_kg || null,
     activity_level: initial.activity_level || 'moderately_active',
     workout_experience: initial.workout_experience || 'beginner',
-    training_frequency: initial.training_frequency || 3,
+    training_frequency: initial.training_frequency || 4,
     preferred_workout_time: initial.preferred_workout_time || 'evening',
     primary_goal: initial.primary_goal || '',
     step_goal: initial.step_goal || 8000,
@@ -283,14 +285,31 @@ export async function renderOnboarding(page, ctx = {}) {
   let autoCalories = !(initial.calorie_intake && initial.maintenance_calories && initial.calorie_target);
   let avatarFile = null;
   let avatarPreview = user.avatar_url || null;
+  let preview3d = null;
+  let preview3dHost = null;
+  let disposed = false;
   let formAlert = '';
+  const isEditMode = Boolean(ctx?.query?.edit === '1' || user.onboarding_complete);
 
   const isImperial = () => form.units === 'imperial';
   const weightLabel = () => (isImperial() ? 'lb' : 'kg');
   const heightLabel = () => (isImperial() ? 'in' : 'cm');
   const dispWeight = (kg) => (kg == null || kg === '' ? '' : (Number(isImperial() ? toDisplayWeight(kg) : kg)).toFixed(1).replace(/\.0$/, ''));
   const dispHeight = (cm) => (cm == null || cm === '' ? '' : (Number(isImperial() ? cm / 2.54 : cm)).toFixed(1).replace(/\.0$/, ''));
-  const ageNumber = () => { if (form.age !== '' && form.age != null) return Number(form.age); if (form.date_of_birth) { const d = new Date(form.date_of_birth); if (!Number.isNaN(d.getTime())) { const t = new Date(); let a = t.getFullYear() - d.getFullYear(); const m = t.getMonth() - d.getMonth(); if (m < 0 || (m === 0 && t.getDate() < d.getDate())) a--; return a; } } return 30; };
+  const ageNumber = () => {
+    if (form.age !== '' && form.age != null) return Number(form.age);
+    if (form.date_of_birth) {
+      const d = new Date(form.date_of_birth);
+      if (!Number.isNaN(d.getTime())) {
+        const t = new Date(); let a = t.getFullYear() - d.getFullYear();
+        const m = t.getMonth() - d.getMonth();
+        if (m < 0 || (m === 0 && t.getDate() < d.getDate())) a--;
+        return a;
+      }
+    }
+    return 30;
+  };
+  const modelGender = () => form.gender || 'prefer_not_to_say';
 
   function estimateTargets({ write = true } = {}) {
     const w = Number(form.current_weight_kg) || 70; const h = Number(form.height_cm) || 170; const age = ageNumber();
@@ -308,7 +327,12 @@ export async function renderOnboarding(page, ctx = {}) {
   }
   const derived = () => {
     const est = estimateTargets({ write: false });
-    return { ...est, maintenance: Number(form.maintenance_calories) || est.maintenance, target: Number(form.calorie_target) || est.target, protein: Math.round((Number(form.current_weight_kg) || 70) * ((form.primary_goal || 'healthy_tracking') === 'healthy_tracking' ? 1.4 : 1.8)) };
+    return {
+      ...est,
+      maintenance: Number(form.maintenance_calories) || est.maintenance,
+      target: Number(form.calorie_target) || est.target,
+      protein: Math.round((Number(form.current_weight_kg) || 70) * ((form.primary_goal || 'healthy_tracking') === 'healthy_tracking' ? 1.4 : 1.8)),
+    };
   };
 
   function validateStep(s) {
@@ -317,6 +341,7 @@ export async function renderOnboarding(page, ctx = {}) {
       if (!form.full_name.trim() || form.full_name.trim().length < 2) errors.full_name = 'Enter your full name (at least 2 characters).';
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) errors.email = 'Enter a valid email address.';
       if (form.mobile && form.mobile.replace(/\D/g, '').length > 0 && form.mobile.replace(/\D/g, '').length < 7) errors.mobile = 'Enter a valid phone number or leave it blank.';
+      if (!GENDERS.some(([v]) => v === form.gender)) errors.gender = 'Choose an option so your 3D model matches you.';
       if (!(form.height_cm >= 100 && form.height_cm <= 250)) errors.height_cm = `Enter a height between ${isImperial() ? '39 and 98 in' : '100 and 250 cm'}.`;
       if (!(form.current_weight_kg >= 30 && form.current_weight_kg <= 350)) errors.current_weight_kg = `Enter a weight between ${isImperial() ? '66 and 772 lb' : '30 and 350 kg'}.`;
       if (!form.date_of_birth && (form.age === '' || form.age == null)) errors.age = 'Enter your age or date of birth.';
@@ -348,74 +373,134 @@ export async function renderOnboarding(page, ctx = {}) {
   }
 
   function progressMarkup() {
-    return `<div class="ob-progress"><div class="ob-steps">${[1, 2, 3].map((n) => `<div class="ob-step ${n === step ? 'active' : n < step ? 'done' : ''}"><span class="ob-step-dot">${n < step ? icon('check', 13) : n}</span><span>${['Personal', 'Fitness', 'Goal'][n - 1]}</span></div>`).join('<span class="ob-step-line"></span>')}</div><span class="ob-count">Step ${step} of 3</span></div>`;
+    return `<div class="ob-progress">
+      <div class="ob-steps" role="list" aria-label="Onboarding steps">
+        ${[1, 2, 3].map((n) => `<div class="ob-step ${n === step ? 'active' : n < step ? 'done' : ''}" role="listitem">
+          <span class="ob-step-dot">${n < step ? icon('check', 13) : n}</span>
+          <span class="ob-step-label">${['About you', 'Routine', 'Goal'][n - 1]}</span>
+        </div>${n < 3 ? '<span class="ob-step-line"></span>' : ''}`).join('')}
+      </div>
+      <span class="ob-count">Step ${step} of 3</span>
+    </div>`;
+  }
+
+  function currentComp() {
+    return estimateComposition({
+      gender: modelGender(),
+      heightCm: form.height_cm || (form.gender === 'female' ? 165 : 175),
+      weightKg: form.current_weight_kg || (form.gender === 'female' ? 60 : 74),
+      age: ageNumber(),
+      goal: form.primary_goal || 'healthy_tracking',
+      targetWeightKg: form.target_weight_kg || null,
+    });
+  }
+
+  function avatarParams() {
+    const comp = currentComp();
+    return {
+      gender: modelGender(),
+      heightCm: form.height_cm || (form.gender === 'female' ? 165 : 175),
+      weightKg: form.current_weight_kg || (form.gender === 'female' ? 60 : 74),
+      bodyFatPct: comp.body_fat_pct,
+      muscleMassPct: comp.muscle_mass_pct,
+      age: ageNumber(),
+      build: comp.build || 'athletic',
+      goal: form.primary_goal || 'healthy_tracking',
+      targetWeightKg: form.target_weight_kg || null,
+      tier: 'bronze',
+      layer: 'surface',
+      autoRotate: true,
+    };
+  }
+
+  function syncPreview3D() {
+    const host = page.querySelector('#ob-3d-host');
+    if (!host) return;
+    if (preview3d && preview3dHost === host) {
+      preview3d.update(avatarParams());
+      return;
+    }
+    if (preview3d) { preview3d.dispose(); preview3d = null; }
+    preview3dHost = host;
+    mountMiniAvatar3D(host, avatarParams()).then((ctrl) => {
+      if (disposed || host !== preview3dHost || !host.isConnected) { ctrl?.dispose?.(); return; }
+      preview3d = ctrl;
+    });
+  }
+
+  function previewListHtml() {
+    const d = derived();
+    const comp = currentComp();
+    const effectiveBf = comp.body_fat_pct;
+    const effectiveMm = comp.muscle_mass_pct;
+    const effectiveBuild = comp.build || 'athletic';
+    return `
+      <div><dt>Body fat <em class="ob-auto-tag">auto</em></dt><dd>${effectiveBf != null ? `${effectiveBf}%` : '—'}</dd></div>
+      <div><dt>Muscle mass</dt><dd>${effectiveMm != null ? `${effectiveMm}%` : '—'}${comp.muscle_mass_kg != null ? ` · ${comp.muscle_mass_kg} kg` : ''}</dd></div>
+      <div><dt>3D body build</dt><dd>${escapeHtml(BUILD_LABELS[effectiveBuild] || effectiveBuild)}</dd></div>
+      <div><dt>BMI</dt><dd>${comp.bmi != null ? `${comp.bmi} · ${escapeHtml(comp.bmi_category || '')}` : '—'}</dd></div>
+      <div><dt>Daily calorie target</dt><dd>${form.calorie_target ? `${Number(form.calorie_target).toLocaleString()} kcal` : '—'}</dd></div>
+      <div><dt>Protein target</dt><dd>${form.current_weight_kg ? `${d.protein} g` : '—'}</dd></div>
+      <div><dt>Daily step goal</dt><dd>${Number(form.step_goal || 0).toLocaleString()}</dd></div>`;
   }
 
   function previewMarkup() {
-    const d = derived();
     const goal = GOALS.find((g) => g.id === form.primary_goal);
-    const comp = form.height_cm && form.current_weight_kg
-      ? estimateComposition({
-          gender: form.gender === 'female' ? 'female' : 'male',
-          heightCm: form.height_cm,
-          weightKg: form.current_weight_kg,
-          age: ageNumber(),
-          goal: form.primary_goal || 'healthy_tracking',
-          targetWeightKg: form.target_weight_kg,
-        })
-      : null;
     return `<aside class="ob-preview card">
-      <span class="eyebrow">Your intelligence preview</span>
+      <div class="ob-preview-head">
+        <span class="eyebrow">Live 3D Model</span>
+        <span class="chip ob-auto-chip">${icon('sparkles', 12)} Auto-derived</span>
+      </div>
+      <div class="ob-3d-stage" id="ob-3d-host"></div>
+      <p class="ob-stage-hint">${icon('rotate', 13)} Drag to rotate 360° · updates live as you type</p>
       <div class="ob-person">
         ${avatarPreview ? `<span class="avatar ob-avatar"><img src="${escapeHtml(avatarPreview)}" alt=""></span>` : `<span class="avatar ob-avatar">${escapeHtml(initialsOf(form.full_name || 'Meta Fit'))}</span>`}
-        <div><strong>${escapeHtml(form.full_name || 'Your profile')}</strong><small>${escapeHtml(user.email || form.email || '')}</small></div>
+        <div class="ob-person-copy"><strong>${escapeHtml(form.full_name || 'Your profile')}</strong><small>${escapeHtml(user.email || form.email || '')}</small></div>
+        <span class="ob-tier-starter">${icon('award', 13)} Bronze start</span>
       </div>
       <div class="ob-preview-goal ${goal ? '' : 'empty'}">
         <span class="ob-pg-icon">${icon(goal?.icon || 'target', 20)}</span>
         <div><small>Primary goal</small><strong>${goal ? goal.title : 'Not chosen yet'}</strong></div>
       </div>
-      <dl class="ob-preview-list">
-        <div><dt>Est. body fat %</dt><dd>${comp ? `${comp.body_fat_pct}%` : '—'}</dd></div>
-        <div><dt>Est. muscle mass %</dt><dd>${comp ? `${comp.muscle_mass_pct}% (${comp.muscle_mass_kg} kg)` : '—'}</dd></div>
-        <div><dt>3D anatomy build</dt><dd>${comp ? escapeHtml(comp.build.charAt(0).toUpperCase() + comp.build.slice(1)) : '—'}</dd></div>
-        <div><dt>Daily calorie target</dt><dd>${form.calorie_target ? `${Number(form.calorie_target).toLocaleString()} kcal` : '—'}</dd></div>
-        <div><dt>Protein target</dt><dd>${form.current_weight_kg ? `${d.protein} g` : '—'}</dd></div>
-        <div><dt>Weekly sessions</dt><dd>${form.training_frequency || '—'} / week</dd></div>
-        <div><dt>Daily step goal</dt><dd>${Number(form.step_goal || 0).toLocaleString()}</dd></div>
-        <div><dt>Hydration goal</dt><dd>${Number(form.water_goal_ml || 0).toLocaleString()} ml</dd></div>
-      </dl>
-      <p class="ob-preview-note">${icon('info', 14)} Body fat %, muscle mass % &amp; targets are auto-estimated from your height, weight, age &amp; sex so your 3D anatomy avatar is ready on login.</p>
-      <ul class="ob-unlocks">
-        <li>${icon('checkCircle', 15)} Live 360° 3D anatomy &amp; M vs F compare</li>
-        <li>${icon('checkCircle', 15)} Google Maps live route &amp; step tracker</li>
-        <li>${icon('checkCircle', 15)} Reactive workout-to-muscle tracking</li>
-      </ul>
+      <dl class="ob-preview-list">${previewListHtml()}</dl>
+      <p class="ob-preview-note">${icon('info', 14)} Your body composition is calculated automatically from your profile. Your 3D figure evolves from Bronze upward as you complete workouts and log meals.</p>
     </aside>`;
   }
 
   function step1Markup() {
     const g = GENDERS.map(([v, l]) => `<option value="${v}" ${form.gender === v ? 'selected' : ''}>${l}</option>`).join('');
     return `<div class="ob-step-panel">
-      <div class="ob-heading"><span class="eyebrow">Step 1 · Personal</span><h2>Tell us about you.</h2><p>This shapes your calorie and protein estimates. Nothing here is shared publicly.</p></div>
-      <div class="form-grid two">
-        <label class="field span-2"><span class="field-label">Full name</span><input class="input" name="full_name" type="text" autocomplete="name" placeholder="e.g. Aarav Sen" value="${escapeHtml(form.full_name)}" maxlength="80"></label>
-        <label class="field"><span class="field-label">Email</span><input class="input" name="email" type="email" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(form.email)}"></label>
-        <label class="field"><span class="field-label">Mobile <em class="optional">optional</em></span><input class="input" name="mobile" type="tel" autocomplete="tel" placeholder="+91 98765 43210" value="${escapeHtml(form.mobile || '')}"></label>
-        <label class="field"><span class="field-label">Occupation <em class="optional">optional</em></span><input class="input" name="occupation" type="text" placeholder="e.g. Product designer" value="${escapeHtml(form.occupation || '')}" maxlength="80"></label>
-        <label class="field"><span class="field-label">Gender <em class="optional">optional</em></span><select class="select" name="gender"><option value="">Select…</option>${g}</select></label>
-        <label class="field"><span class="field-label">Date of birth <em class="optional">optional</em></span><input class="input" name="date_of_birth" type="date" max="${todayISO()}" value="${escapeHtml(form.date_of_birth || '')}"></label>
-        <label class="field"><span class="field-label">Age</span><input class="input" name="age" type="number" inputmode="numeric" min="13" max="100" placeholder="e.g. 29" value="${escapeHtml(String(form.age ?? ''))}"></label>
+      <div class="ob-heading">
+        <span class="eyebrow">Step 1 · About you</span>
+        <h2>Shape your starting 3D model.</h2>
+        <p>Just the basics. Your body composition and 3D figure are calculated for you — no sliders and no manual tuning.</p>
       </div>
-      <div class="field units-field"><span class="field-label">Unit system</span>
-        <div class="segmented" role="group" aria-label="Unit system">
-          <button type="button" class="seg-btn ${form.units === 'metric' ? 'active' : ''}" data-units="metric">Metric <small>kg · cm · km</small></button>
-          <button type="button" class="seg-btn ${form.units === 'imperial' ? 'active' : ''}" data-units="imperial">Imperial <small>lb · in · mi</small></button>
+
+      <div class="ob-form-card">
+        <div class="form-grid two">
+          <label class="field span-2"><span class="field-label">Full name</span><input class="input" name="full_name" type="text" autocomplete="name" placeholder="Enter your full name" value="${escapeHtml(form.full_name)}" maxlength="80"></label>
+          <label class="field"><span class="field-label">Email</span><input class="input" name="email" type="email" autocomplete="email" placeholder="you@example.com" value="${escapeHtml(form.email)}"></label>
+          <label class="field"><span class="field-label">Mobile <em class="optional">optional</em></span><input class="input" name="mobile" type="tel" autocomplete="tel" placeholder="+91 98765 43210" value="${escapeHtml(form.mobile || '')}"></label>
+          <label class="field span-2"><span class="field-label">Occupation <em class="optional">optional</em></span><input class="input" name="occupation" type="text" placeholder="e.g. Designer, Engineer" value="${escapeHtml(form.occupation || '')}" maxlength="80"></label>
+          <label class="field"><span class="field-label">Figure &amp; gender</span><select class="select" name="gender"><option value="">Select…</option>${g}</select></label>
+          <label class="field"><span class="field-label">Date of birth <em class="optional">optional</em></span><input class="input" name="date_of_birth" type="date" max="${todayISO()}" value="${escapeHtml(form.date_of_birth || '')}"></label>
+          <label class="field"><span class="field-label">Age</span><input class="input" name="age" type="number" inputmode="numeric" min="13" max="100" placeholder="e.g. 26" value="${escapeHtml(String(form.age ?? ''))}"></label>
+          <div class="field units-field"><span class="field-label">Unit system</span>
+            <div class="segmented" role="group" aria-label="Unit system">
+              <button type="button" class="seg-btn ${form.units === 'metric' ? 'active' : ''}" data-units="metric">Metric <small>kg · cm · km</small></button>
+              <button type="button" class="seg-btn ${form.units === 'imperial' ? 'active' : ''}" data-units="imperial">Imperial <small>lb · in · mi</small></button>
+            </div>
+          </div>
+          <label class="field"><span class="field-label">Height (${heightLabel()})</span><input class="input" name="height_cm" type="number" inputmode="decimal" step="0.1" min="0" placeholder="${isImperial() ? 'e.g. 70' : 'e.g. 176'}" value="${dispHeight(form.height_cm)}"></label>
+          <label class="field"><span class="field-label">Current weight (${weightLabel()})</span><input class="input" name="current_weight_kg" type="number" inputmode="decimal" step="0.1" min="0" placeholder="${isImperial() ? 'e.g. 165' : 'e.g. 74'}" value="${dispWeight(form.current_weight_kg)}"></label>
         </div>
       </div>
-      <div class="form-grid two">
-        <label class="field"><span class="field-label">Height (${heightLabel()})</span><input class="input" name="height_cm" type="number" inputmode="decimal" step="0.1" min="0" placeholder="${isImperial() ? 'e.g. 70' : 'e.g. 178'}" value="${dispHeight(form.height_cm)}"></label>
-        <label class="field"><span class="field-label">Current weight (${weightLabel()})</span><input class="input" name="current_weight_kg" type="number" inputmode="decimal" step="0.1" min="0" placeholder="${isImperial() ? 'e.g. 165' : 'e.g. 75'}" value="${dispWeight(form.current_weight_kg)}"></label>
+
+      <div class="ob-auto-strip">
+        <span class="ob-auto-icon">${icon('cpu', 17)}</span>
+        <div><strong>Calculated automatically</strong><span>Body fat %, muscle mass, build and BMI are derived from your height, weight, age and gender — then your 3D model evolves with your tracked records.</span></div>
       </div>
+
       <div class="ob-photo">
         <div class="ob-photo-preview">${avatarPreview ? `<img src="${escapeHtml(avatarPreview)}" alt="Profile photo preview">` : icon('user', 26)}</div>
         <div class="ob-photo-text"><strong>Profile photo <em class="optional">optional</em></strong><span>JPG, PNG or WEBP up to ${state.config?.uploads?.max_mb || 8} MB.</span></div>
@@ -432,17 +517,30 @@ export async function renderOnboarding(page, ctx = {}) {
     const act = ACTIVITY_LEVELS.map(([v, l]) => `<option value="${v}" ${form.activity_level === v ? 'selected' : ''}>${l}</option>`).join('');
     const exp = EXPERIENCE.map(([v, l]) => `<option value="${v}" ${form.workout_experience === v ? 'selected' : ''}>${l}</option>`).join('');
     const times = WORKOUT_TIMES.map(([v, l]) => `<option value="${v}" ${form.preferred_workout_time === v ? 'selected' : ''}>${l}</option>`).join('');
+    const dayBtns = [1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" class="ob-day-btn ${Number(form.training_frequency) === n ? 'active' : ''}" data-ob-days="${n}" aria-pressed="${Number(form.training_frequency) === n ? 'true' : 'false'}">${n}</button>`).join('');
     return `<div class="ob-step-panel">
-      <div class="ob-heading"><span class="eyebrow">Step 2 · Fitness</span><h2>How do you train and move?</h2><p>We use this to estimate maintenance calories and shape your weekly plan.</p></div>
-      <div class="form-grid two">
-        <label class="field"><span class="field-label">Target weight (${weightLabel()})</span><input class="input" name="target_weight_kg" type="number" inputmode="decimal" step="0.1" placeholder="${isImperial() ? 'e.g. 160' : 'e.g. 72'}" value="${dispWeight(form.target_weight_kg)}"></label>
-        <label class="field"><span class="field-label">Training days per week</span><input class="input" name="training_frequency" type="number" inputmode="numeric" min="1" max="7" step="1" value="${escapeHtml(String(form.training_frequency ?? ''))}"><span class="field-hint">1–7 days. This becomes your weekly session target.</span></label>
-        <label class="field span-2"><span class="field-label">Daily activity level</span><select class="select" name="activity_level">${act}</select></label>
-        <label class="field"><span class="field-label">Workout experience</span><select class="select" name="workout_experience">${exp}</select></label>
-        <label class="field"><span class="field-label">Preferred workout time</span><select class="select" name="preferred_workout_time">${times}</select></label>
-        <label class="field"><span class="field-label">Daily step goal</span><input class="input" name="step_goal" type="number" inputmode="numeric" min="1000" max="50000" step="500" value="${escapeHtml(String(form.step_goal ?? ''))}"></label>
-        <label class="field"><span class="field-label">Daily water goal (ml)</span><input class="input" name="water_goal_ml" type="number" inputmode="numeric" min="500" max="8000" step="100" value="${escapeHtml(String(form.water_goal_ml ?? ''))}"></label>
+      <div class="ob-heading">
+        <span class="eyebrow">Step 2 · Routine &amp; targets</span>
+        <h2>Set your training rhythm.</h2>
+        <p>Tell us how you train and move. Calorie and protein targets are estimated for you and adjust automatically as your details change.</p>
       </div>
+
+      <div class="ob-form-card">
+        <div class="form-grid two">
+          <label class="field"><span class="field-label">Target weight (${weightLabel()})</span><input class="input" name="target_weight_kg" type="number" inputmode="decimal" step="0.1" placeholder="${isImperial() ? 'e.g. 160' : 'e.g. 72'}" value="${dispWeight(form.target_weight_kg)}"></label>
+          <div class="field">
+            <span class="field-label">Training days per week <strong class="ob-val-pill" id="ob-days-lbl">${Number(form.training_frequency) || 4} days</strong></span>
+            <div class="ob-day-grid" role="group" aria-label="Training days per week">${dayBtns}</div>
+            <span class="field-hint">1–7 days. This becomes your weekly session target and feeds your evolution XP.</span>
+          </div>
+          <label class="field span-2"><span class="field-label">Daily activity level</span><select class="select" name="activity_level">${act}</select></label>
+          <label class="field"><span class="field-label">Workout experience</span><select class="select" name="workout_experience">${exp}</select></label>
+          <label class="field"><span class="field-label">Preferred workout time</span><select class="select" name="preferred_workout_time">${times}</select></label>
+          <label class="field"><span class="field-label">Daily step goal</span><input class="input" name="step_goal" type="number" inputmode="numeric" min="1000" max="50000" step="500" value="${escapeHtml(String(form.step_goal ?? ''))}"></label>
+          <label class="field"><span class="field-label">Daily water goal (ml)</span><input class="input" name="water_goal_ml" type="number" inputmode="numeric" min="500" max="8000" step="100" value="${escapeHtml(String(form.water_goal_ml ?? ''))}"></label>
+        </div>
+      </div>
+
       <div class="ob-estimate">
         <div class="ob-estimate-head">
           <div><strong>${icon('cpu', 16)} Calorie estimates</strong><span>Mifflin-St Jeor equation with your activity level. Edit any value if you already track one.</span></div>
@@ -467,7 +565,11 @@ export async function renderOnboarding(page, ctx = {}) {
       <span class="goal-check">${icon('check', 14)}</span>
     </label>`).join('');
     return `<div class="ob-step-panel">
-      <div class="ob-heading"><span class="eyebrow">Step 3 · Goal</span><h2>Choose one primary goal.</h2><p>Pick the outcome that matters most right now. You can change it later in Settings.</p></div>
+      <div class="ob-heading">
+        <span class="eyebrow">Step 3 · Goal</span>
+        <h2>Choose what drives your evolution.</h2>
+        <p>Pick the outcome that matters most right now. You can change it later in Settings.</p>
+      </div>
       <div class="goal-grid" role="radiogroup" aria-label="Primary fitness goal">${goalCards}</div>
       <div class="ob-summary">
         <div class="ob-summary-head"><strong>Your starting plan</strong><span class="chip chip-apricot">Deterministic estimate</span></div>
@@ -475,9 +577,12 @@ export async function renderOnboarding(page, ctx = {}) {
           <div><small>Daily calories</small><strong>${Number(form.calorie_target || d.target).toLocaleString()} kcal</strong><span>Target</span></div>
           <div><small>Protein</small><strong>${d.protein} g</strong><span>${form.primary_goal === 'healthy_tracking' ? '1.4 g/kg' : '1.8 g/kg'} body weight</span></div>
           <div><small>Maintenance</small><strong>${Number(form.maintenance_calories || d.maintenance).toLocaleString()} kcal</strong><span>Estimated</span></div>
-          <div><small>Weekly training</small><strong>${form.training_frequency} sessions</strong><span>${form.preferred_workout_time.replace('_', ' ')}</span></div>
+          <div><small>Weekly training</small><strong>${form.training_frequency} sessions</strong><span>${String(form.preferred_workout_time || '').replace('_', ' ')}</span></div>
         </div>
-        <p class="field-hint">${icon('info', 13)} Based on your height, weight, age, activity level and goal. This is not medical or dietary advice.</p>
+        <div class="ob-evo-path" aria-label="Evolution path">
+          ${['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond'].map((t, i) => `<span class="ob-evo-step ${i === 0 ? 'start' : ''}"><i></i>${t}</span>`).join('')}
+        </div>
+        <p class="field-hint">${icon('info', 13)} You start at Bronze. Completing workouts, logging meals and hitting daily movement evolves your 3D model up the ladder. This is not medical or dietary advice.</p>
       </div>
     </div>`;
   }
@@ -486,8 +591,11 @@ export async function renderOnboarding(page, ctx = {}) {
     const body = step === 1 ? step1Markup() : step === 2 ? step2Markup() : step3Markup();
     page.innerHTML = `<div class="onboarding-screen">
       <header class="ob-top">
-        <a class="brand" href="#/onboarding" aria-label="Meta-fit onboarding"><span class="brand-mark">${logoSvg(38)}</span><span class="brand-text"><strong>Meta-fit</strong><small>Set up your intelligence</small></span></a>
-        <button class="btn btn-ghost btn-sm" id="ob-logout" type="button">${icon('logout', 15)} Sign out</button>
+        <a class="brand" href="#/onboarding" aria-label="Meta-fit onboarding"><span class="brand-mark">${logoSvg(38)}</span><span class="brand-text"><strong>Meta-fit</strong><small>Profile setup · 3D Evolution</small></span></a>
+        <div class="row gap-xs">
+          ${isEditMode ? `<a class="btn btn-soft btn-sm" href="#/app/home">${icon('home', 14)} Back to Home</a>` : ''}
+          <button class="btn btn-ghost btn-sm" id="ob-logout" type="button">${icon('logout', 15)} Sign out</button>
+        </div>
       </header>
       <div class="ob-shell">
         <section class="ob-main card">
@@ -496,13 +604,14 @@ export async function renderOnboarding(page, ctx = {}) {
           ${body}
           <div class="ob-actions">
             ${step > 1 ? `<button type="button" class="btn btn-ghost" id="ob-back">${icon('arrowLeft', 16)} Back</button>` : '<span></span>'}
-            ${step < 3 ? `<button type="button" class="btn btn-primary" id="ob-next">Continue ${icon('arrowRight', 16)}</button>` : `<button type="button" class="btn btn-primary btn-lg" id="ob-save">${icon('sparkles', 17)} Save &amp; enter Meta-fit</button>`}
+            ${step < 3 ? `<button type="button" class="btn btn-primary btn-lg" id="ob-next">Continue ${icon('arrowRight', 16)}</button>` : `<button type="button" class="btn btn-primary btn-lg" id="ob-save">${icon('sparkles', 17)} Save &amp; enter Meta-fit</button>`}
           </div>
         </section>
         ${previewMarkup()}
       </div>
     </div>`;
     bindStep();
+    syncPreview3D();
   }
 
   function setFormValue(name, raw) {
@@ -520,6 +629,19 @@ export async function renderOnboarding(page, ctx = {}) {
       if (form.units === b.dataset.units) return;
       form.units = b.dataset.units; render();
     }));
+    page.querySelectorAll('[data-ob-days]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const n = Number(btn.dataset.obDays) || 4;
+        form.training_frequency = n;
+        page.querySelectorAll('[data-ob-days]').forEach((b) => {
+          const on = Number(b.dataset.obDays) === n;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const lbl = page.querySelector('#ob-days-lbl'); if (lbl) lbl.textContent = `${n} days`;
+        setFieldError(page, 'training_frequency', '');
+      });
+    });
     page.querySelectorAll('input[name], select[name]').forEach((input) => {
       const evt = input.tagName === 'SELECT' || input.type === 'radio' || input.type === 'date' ? 'change' : 'input';
       input.addEventListener(evt, () => {
@@ -528,14 +650,17 @@ export async function renderOnboarding(page, ctx = {}) {
         setFieldError(page, input.name, '');
         if (input.name === 'date_of_birth' && input.value) {
           const dob = new Date(input.value);
-          if (!Number.isNaN(dob.getTime())) { const t = new Date(); let age = t.getFullYear() - dob.getFullYear(); const m = t.getMonth() - dob.getMonth(); if (m < 0 || (m === 0 && t.getDate() < dob.getDate())) age--; if (age >= 0 && age < 130) { form.age = age; const ageInput = page.querySelector('[name="age"]'); if (ageInput) ageInput.value = String(age); } }
+          if (!Number.isNaN(dob.getTime())) {
+            const t = new Date(); let age = t.getFullYear() - dob.getFullYear();
+            const m = t.getMonth() - dob.getMonth();
+            if (m < 0 || (m === 0 && t.getDate() < dob.getDate())) age--;
+            if (age >= 0 && age < 130) { form.age = age; const ageInput = page.querySelector('[name="age"]'); if (ageInput) ageInput.value = String(age); }
+          }
         }
         if (input.name === 'activity_level' || input.name === 'gender') refreshEstimateIfAuto(true);
         updatePreview();
       });
     });
-    // Units toggle special (avoid re-render loops on value input)
-    page.querySelectorAll('[data-units]').forEach((b) => b.addEventListener('click', () => { setTimeout(() => { const el = page.querySelector('[name="height_cm"]'); if (el) el.focus(); }, 10); }));
 
     // Avatar
     const fileInput = page.querySelector('#avatar-input');
@@ -558,13 +683,12 @@ export async function renderOnboarding(page, ctx = {}) {
 
     page.querySelector('#ob-next')?.addEventListener('click', () => {
       formAlert = '';
-      if (!validateStep(step)) return;
+      if (!applyErrors(validateStep(step))) return;
       if (step === 1) {
-        if (step === 1 && autoCalories) estimateTargets({ write: true });
+        if (autoCalories) estimateTargets({ write: true });
         step = 2; render(); scrollStep(); return;
       }
       if (step === 2) {
-        if (!form.primary_goal) { step = 3; render(); scrollStep(); return; }
         step = 3; render(); scrollStep();
       }
     });
@@ -586,16 +710,18 @@ export async function renderOnboarding(page, ctx = {}) {
     if (step === 3) render();
   }
   function updatePreview() {
-    const aside = page.querySelector('.ob-preview');
-    if (!aside) return;
-    const tmp = document.createElement('div'); tmp.innerHTML = previewMarkup(); aside.replaceWith(tmp.firstElementChild);
+    const list = page.querySelector('.ob-preview-list');
+    if (list) list.innerHTML = previewListHtml();
+    const nameEl = page.querySelector('.ob-person strong');
+    if (nameEl) nameEl.textContent = form.full_name || 'Your profile';
+    syncPreview3D();
   }
   function scrollStep() { window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
   async function save() {
     formAlert = '';
     clearFormErrors(page);
-    if (!validateStep(3)) return;
+    if (!applyErrors(validateStep(3))) return;
     const btn = page.querySelector('#ob-save');
     setBusy(btn, true, 'Building your workspace…');
     const payload = {
@@ -642,5 +768,10 @@ export async function renderOnboarding(page, ctx = {}) {
 
   if (autoCalories) estimateTargets({ write: true });
   render();
-  return () => {};
+  return () => {
+    disposed = true;
+    preview3d?.dispose?.();
+    preview3d = null;
+    preview3dHost = null;
+  };
 }
