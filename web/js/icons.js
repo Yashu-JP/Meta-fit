@@ -105,6 +105,6 @@ export function icon(name, size = 20, cls = '') {
 }
 export const hasIcon = (name) => Boolean(P[name]);
 export function logoSvg(size = 40) {
-  const src = size > 72 ? '/assets/icons/logo.png' : '/assets/icons/icon-192.png';
+  const src = size > 72 ? '/assets/icons/icon-512.png' : '/assets/icons/icon-192.png';
   return `<img class="app-logo" src="${src}" width="${size}" height="${size}" alt="" aria-hidden="true" decoding="async">`;
 }

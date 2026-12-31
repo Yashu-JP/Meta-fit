@@ -1,5 +1,5 @@
 /* Meta-fit service worker — network-first for app navigation and API, cache-first for static assets. */
-const VERSION = 'metafit-v1.7.0';
+const VERSION = 'metafit-v1.8.0';
 const STATIC_CACHE = `${VERSION}-static`;
 const CORE_ASSETS = [
   '/', '/index.html', '/manifest.webmanifest',
@@ -10,7 +10,7 @@ const CORE_ASSETS = [
   '/js/anatomy.js', '/js/anatomy3d.js',
   '/js/analytics.js', '/js/settings.js',
   '/assets/fonts/fraunces.woff2', '/assets/fonts/manrope.woff2',
-  '/assets/icons/logo.png', '/assets/icons/logo.svg', '/assets/icons/icon-32.png', '/assets/icons/icon-192.png', '/assets/icons/icon-512.png',
+  '/assets/icons/logo.png', '/assets/icons/logo.svg', '/assets/icons/icon-32.png', '/assets/icons/icon-192.png', '/assets/icons/icon-512.png', '/assets/icons/icon-180.png', '/assets/icons/maskable-512.png', '/assets/icons/favicon.ico',
 ];
 
 self.addEventListener('install', (event) => {
