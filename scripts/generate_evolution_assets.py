@@ -10,6 +10,14 @@ Usage (from the project root)::
     python scripts/generate_evolution_assets.py --only tier-bronze-male
     python scripts/generate_evolution_assets.py --model gemini-3-pro-image-preview --size 2K
     python scripts/generate_evolution_assets.py --category tiers --sex female --force
+    python scripts/generate_evolution_assets.py --provider higgsfield --force
+
+Providers:
+  gemini       Google AI Studio image API (GEMINI_API_KEY; paid project required)
+  pollinations Keyless text-to-image fallback (cannot condition on the reference sheets)
+  higgsfield   Higgsfield CLI (`npm i -g @higgsfield/cli`, then `higgsfield auth login`).
+               Uses Seedream 5.0 Pro with cropped reference views so the face, hair and
+               outfit stay faithful to the official model sheets. Needs Basic plan/credits.
 
 The API key is read from ``GEMINI_API_KEY`` (environment or ``.env``).
 Generated renders are written to ``web/assets/evolution/<id>.webp`` (768x1024,
@@ -362,6 +370,140 @@ def generate_pollinations(asset: dict, *, timeout: int, retries: int, seed_offse
     raise FatalAPIError(f"{asset['id']}: {last_err}")
 
 
+# ---------------------------------------------------------------------------
+# Higgsfield provider (skill: higgsfield-generate)
+#   higgsfield generate create seedream_v5_pro --image <reference> ... --wait
+# Reference-conditioned image generation keeps the exact character identity
+# from the official model sheets (face, hair, skin, outfit, studio).
+# Requires an authenticated CLI (`higgsfield auth login`) and credits.
+# ---------------------------------------------------------------------------
+
+HIGGSFIELD_CROPS_DIR = REFERENCE_DIR / "crops"
+HIGGSFIELD_SHEET_CROPS = {
+    # name: (sheet filename, (left, top, right, bottom))
+    "male-front-full": ("model-athletic-unaged.jpg", (195, 0, 430, 630)),
+    "male-side-full": ("model-athletic-unaged.jpg", (450, 0, 650, 630)),
+    "male-back-full": ("model-athletic-unaged.jpg", (680, 0, 930, 630)),
+    "male-34-full": ("model-athletic-unaged.jpg", (980, 0, 1240, 630)),
+    "male-face": ("hero-reference.jpg", (950, 0, 1312, 575)),
+    "female-front-full": ("model-athletic-unaged.jpg", (195, 630, 430, 1254)),
+    "female-side-full": ("model-athletic-unaged.jpg", (450, 630, 650, 1254)),
+    "female-back-full": ("model-athletic-unaged.jpg", (680, 630, 930, 1254)),
+    "female-34-full": ("model-athletic-unaged.jpg", (980, 630, 1240, 1254)),
+    "female-face": ("hero-reference.jpg", (950, 585, 1312, 1199)),
+}
+HIGGSFIELD_REFS = {
+    "male": ["male-front-full", "male-side-full", "male-back-full", "male-34-full", "male-face"],
+    "female": ["female-front-full", "female-side-full", "female-back-full", "female-34-full", "female-face"],
+}
+HIGGSFIELD_MODELS = ["seedream_v5_pro", "seedream_v5_lite", "nano_banana_pro", "gpt_image_2_6"]
+
+
+def ensure_higgsfield_crops() -> dict[str, Path]:
+    """Crop the official model sheets into clean single-figure references."""
+    from PIL import Image
+
+    HIGGSFIELD_CROPS_DIR.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    cache: dict[str, Image.Image] = {}
+    for name, (sheet_name, box) in HIGGSFIELD_SHEET_CROPS.items():
+        target = HIGGSFIELD_CROPS_DIR / f"{name}.jpg"
+        if sheet_name not in cache:
+            cache[sheet_name] = Image.open(REFERENCE_DIR / sheet_name).convert("RGB")
+        if not target.exists():
+            cache[sheet_name].crop(box).save(target, quality=92)
+        paths[name] = target
+    return paths
+
+
+def build_higgsfield_prompt(asset: dict) -> str:
+    """Short image-to-image prompt: describe the change, not the person."""
+    sex = "man" if asset["sex"] == "male" else "woman"
+    return (
+        f"Same {sex} character as the reference images - keep the exact face, hairstyle, "
+        f"skin tone, build and dark studio look. {asset['subject']} "
+        "Full-body front view, single figure standing relaxed facing the camera, centered, "
+        "head to toe visible. Polished photorealistic 3D character render, vertical 3:4, "
+        "seamless dark slate-grey backdrop, soft floor shadow. One person only, no text, "
+        "no collage, no extra views."
+    )
+
+
+def _collect_image_urls(node) -> list[str]:
+    urls: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(value, str) and value.startswith(("http://", "https://")):
+                lower = value.lower().split("?")[0]
+                if lower.endswith((".png", ".jpg", ".jpeg", ".webp")) or "url" in key.lower():
+                    urls.append(value)
+            else:
+                urls.extend(_collect_image_urls(value))
+    elif isinstance(node, list):
+        for item in node:
+            urls.extend(_collect_image_urls(item))
+    return urls
+
+
+def generate_higgsfield(asset: dict, *, model: str, aspect: str, timeout: int) -> tuple[bytes, str]:
+    import shutil
+    import subprocess
+
+    exe = shutil.which("higgsfield") or shutil.which("higgsfield.cmd") or shutil.which("higgsfield.exe")
+    if not exe:
+        raise FatalAPIError(
+            "higgsfield CLI not found on PATH. Install with `npm install -g @higgsfield/cli` "
+            "(or the curl installer), then run `higgsfield auth login`."
+        )
+    crops = ensure_higgsfield_crops()
+    cmd = [exe, "generate", "create", model, "--prompt", build_higgsfield_prompt(asset)]
+    for ref_name in HIGGSFIELD_REFS[asset["sex"]]:
+        cmd += ["--image", str(crops[ref_name])]
+    cmd += ["--aspect_ratio", aspect, "--wait", "--wait-timeout", "15m", "--json"]
+
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=max(timeout, 900))
+    except subprocess.TimeoutExpired as exc:
+        raise FatalAPIError(f"{asset['id']}: higgsfield timed out after {timeout}s") from exc
+
+    stdout = (proc.stdout or "").strip()
+    stderr = (proc.stderr or "").strip()
+    combined = f"{stdout}\n{stderr}"
+    if proc.returncode != 0:
+        low = combined.lower()
+        if ("not_enough_credits" in low or "insufficient" in low or "job_minimum_basic_plan_required" in low
+                or "minimum basic plan" in low or "not authenticated" in low):
+            raise FatalAPIError(f"{asset['id']}: higgsfield: {combined.strip()[:300]}")
+        raise FatalAPIError(f"{asset['id']}: higgsfield exit {proc.returncode}: {combined.strip()[:300]}")
+
+    urls: list[str] = []
+    try:
+        urls = _collect_image_urls(json.loads(stdout))
+    except Exception:
+        pass
+    if not urls:
+        urls = re.findall(r"https?://[^\s\"'<>]+", stdout)
+    if not urls:
+        raise FatalAPIError(f"{asset['id']}: higgsfield returned no media URL: {combined.strip()[:260]}")
+
+    last_err = "unknown error"
+    for url in reversed(urls):
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Meta-fit-asset-pipeline/1.0"})
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read()
+                    mime = (resp.headers.get("Content-Type") or "image/png").split(";")[0]
+                if raw and len(raw) > 2000:
+                    return raw, mime
+                last_err = "tiny download"
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_err = str(exc)
+                time.sleep(4 * (attempt + 1))
+    raise FatalAPIError(f"{asset['id']}: could not download higgsfield result: {last_err}")
+
+
 def _post(url: str, payload: dict, key: str, timeout: int) -> dict:
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -563,8 +705,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retries", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--force", action="store_true", help="Regenerate even if the output file exists")
-    parser.add_argument("--provider", choices=["gemini", "pollinations"], default="gemini",
-                        help="Image generation backend (default gemini / Nano Banana; pollinations is keyless with free-tier pacing)")
+    parser.add_argument("--provider", choices=["gemini", "pollinations", "higgsfield"], default="gemini",
+                        help="Image generation backend (default gemini / Nano Banana; pollinations is keyless; "
+                             "higgsfield uses the reference-conditioned CLI with seedream_v5_pro by default)")
     parser.add_argument("--keep-raw", action="store_true", help="Keep the untouched API image in design/generated-raw/")
     parser.add_argument("--dry-run", action="store_true", help="Only write the prompt pack and print the plan")
     parser.add_argument("--export-prompts", metavar="PATH", help="Write the markdown prompt pack to PATH (default design/evolution-asset-prompts.md)")
@@ -578,6 +721,9 @@ def main(argv: list[str] | None = None) -> int:
         pack_path = ROOT / args.export_prompts if args.export_prompts and not Path(args.export_prompts).is_absolute() else (Path(args.export_prompts) if args.export_prompts else PROMPT_PACK)
         export_prompt_pack(pack_path)
         print(f"Prompt pack written: {pack_path}")
+
+    if args.provider == "higgsfield" and args.model == DEFAULT_MODEL:
+        args.model = "seedream_v5_pro"
 
     assets = select_assets(args)
     todo = [a for a in assets if args.force or not (out_dir / f"{a['id']}.webp").exists()]
@@ -600,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
             print("ERROR: GEMINI_API_KEY is not set (environment or .env).", file=sys.stderr)
             return 2
     if args.sleep is None:
-        args.sleep = 4.0 if args.provider == "gemini" else 48.0
+        args.sleep = 4.0 if args.provider in ("gemini", "higgsfield") else 48.0
 
     started = time.time()
     failures: list[tuple[str, str]] = []
@@ -611,6 +757,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.provider == "pollinations":
                 raw, mime = generate_pollinations(asset, timeout=args.timeout, retries=max(args.retries, 4), seed_offset=args.seed_offset)
+            elif args.provider == "higgsfield":
+                raw, mime = generate_higgsfield(asset, model=args.model, aspect=args.aspect, timeout=args.timeout)
             else:
                 raw, mime = generate(asset, key=key, model=args.model, size=args.size, aspect=args.aspect,
                                      retries=args.retries, timeout=args.timeout)
@@ -623,8 +771,11 @@ def main(argv: list[str] | None = None) -> int:
             msg = str(exc)
             print(f"    FAILED: {msg}", flush=True)
             failures.append((asset["id"], msg))
-            if "ZERO free-tier quota" in msg or "API key rejected" in msg:
-                print("\nStopping: fix the API key / billing and re-run. Already-generated files are kept.", file=sys.stderr)
+            if ("ZERO free-tier quota" in msg or "API key rejected" in msg
+                    or "not_enough_credits" in msg or "job_minimum_basic_plan_required" in msg
+                    or "not authenticated" in msg or "CLI not found" in msg):
+                print("\nStopping: fix the API key / billing / Higgsfield login and re-run. "
+                      "Already-generated files are kept.", file=sys.stderr)
                 break
         if index < len(todo) and args.sleep > 0:
             time.sleep(args.sleep)
