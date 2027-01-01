@@ -20,6 +20,16 @@ from app.core.security import get_current_user
 from app.nutrition.models import FoodLog, WaterLog
 from app.profiles.models import Profile, WeightLog
 from app.profiles.service import get_or_create_profile, serialize_profile
+from app.twin import service as twin_service
+from app.twin.models import (
+    AchievementAward,
+    BodyAssessment,
+    GameEvolutionState,
+    NutritionPreference,
+    RecoveryLog,
+    TargetPhysique,
+    XpEvent,
+)
 from app.users.models import User, UserSettings
 from app.workouts.models import Workout, WorkoutExercise
 
@@ -182,6 +192,53 @@ def export_data(response: Response, user: User = Depends(get_current_user), db: 
             }
             for s in db.scalars(select(ActivitySession).where(ActivitySession.user_id == user.id).order_by(ActivitySession.started_at.asc())).all()
         ],
+        "twin": {
+            "notice": "Twin estimates and simulations are coaching visualisations, not medical measurements. Photos themselves are not embedded in this JSON export but are deleted with your account.",
+            "assessments": [
+                {
+                    "kind": a.kind, "date": a.date.isoformat(), "source": a.source, "consent_given": a.consent_given,
+                    "confidence": a.confidence, "confidence_label": a.confidence_label, "measurements": a.measurements,
+                    "composition": a.composition, "posture": a.posture, "visible_muscle": a.visible_muscle,
+                    "proportions": a.proportions, "twin_state": a.twin_state, "summary": a.summary,
+                    "analysis_notes": a.analysis_notes, "photo_slots": a.photo_slots,
+                }
+                for a in db.scalars(select(BodyAssessment).where(BodyAssessment.user_id == user.id).order_by(BodyAssessment.date.asc())).all()
+            ],
+            "target_physique": [
+                {
+                    "goal_type": t.goal_type, "label": t.label, "description": t.description, "target_state": t.target_state,
+                    "plan": t.plan, "has_reference_photo": bool(t.reference_filename),
+                    "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+                }
+                for t in db.scalars(select(TargetPhysique).where(TargetPhysique.user_id == user.id)).all()
+            ],
+            "game_evolution_state": [
+                {
+                    "xp": g.xp, "rank": g.rank, "simulated_progress": g.simulated_progress, "outfit": g.outfit,
+                    "last_synced_at": g.last_synced_at.isoformat() if g.last_synced_at else None,
+                }
+                for g in db.scalars(select(GameEvolutionState).where(GameEvolutionState.user_id == user.id)).all()
+            ],
+            "xp_events": [
+                {"event_key": e.event_key, "category": e.category, "xp": e.xp, "reason": e.reason, "date": e.date.isoformat()}
+                for e in db.scalars(select(XpEvent).where(XpEvent.user_id == user.id).order_by(XpEvent.date.asc())).all()
+            ],
+            "achievements": [
+                {"key": a.key, "label": a.label, "description": a.description, "earned_at": a.earned_at.isoformat() if a.earned_at else None}
+                for a in db.scalars(select(AchievementAward).where(AchievementAward.user_id == user.id).order_by(AchievementAward.earned_at.asc())).all()
+            ],
+            "recovery_logs": [
+                {"date": r.date.isoformat(), "sleep_hours": r.sleep_hours, "rest_day": r.rest_day, "mobility_min": r.mobility_min, "note": r.note}
+                for r in db.scalars(select(RecoveryLog).where(RecoveryLog.user_id == user.id).order_by(RecoveryLog.date.asc())).all()
+            ],
+            "nutrition_preferences": [
+                {
+                    "diet_style": p.diet_style, "meals_per_day": p.meals_per_day, "allergies": p.allergies,
+                    "disliked_foods": p.disliked_foods, "notes": p.notes,
+                }
+                for p in db.scalars(select(NutritionPreference).where(NutritionPreference.user_id == user.id)).all()
+            ],
+        },
     }
     filename = f"metafit-export-{date.today().isoformat()}.json"
     response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
@@ -201,6 +258,8 @@ def delete_account(payload: AccountDeletePayload, user: User = Depends(get_curre
     db.execute(delete(WeightLog).where(WeightLog.user_id == user.id))
     db.execute(delete(ActivitySession).where(ActivitySession.user_id == user.id))
     db.execute(delete(ActivityDay).where(ActivityDay.user_id == user.id))
+    # Digital Twin private photos + records must be permanently removed with the account.
+    twin_service.delete_all_twin_rows(db, user.id)
     db.execute(delete(Profile).where(Profile.user_id == user.id))
     db.execute(delete(UserSettings).where(UserSettings.user_id == user.id))
     db.execute(delete(User).where(User.id == user.id))

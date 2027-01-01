@@ -28,3 +28,5 @@ Thumbs.db
 
 # Raw Nano Banana outputs (keep only optimized web assets in git)
 design/generated-raw/
+
+data/twin_photos/

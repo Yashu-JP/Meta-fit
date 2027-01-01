@@ -438,6 +438,15 @@ function createAvatar(THREE, shared, initialSex = 'male') {
   const clothMat = new THREE.MeshStandardMaterial({
     color: 0x45505E, roughness: 0.78, metalness: 0.06, transparent: true, opacity: 1,
   });
+  // Outfit kit: tee / top uses its own material so shorts keep the base colour,
+  // and trimMat provides a subtle accent on sleeves + hem.
+  const topMat = new THREE.MeshStandardMaterial({
+    color: 0x45505E, roughness: 0.74, metalness: 0.06, transparent: true, opacity: 1,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0xC7B8FF, roughness: 0.6, metalness: 0.1, transparent: true, opacity: 1,
+  });
+  const topParts = [];
   const fatShellMat = new THREE.MeshPhysicalMaterial({
     color: 0xE8B982, roughness: 0.45, metalness: 0.02, transparent: true, opacity: 0.0,
     depthWrite: false, clearcoat: 0.2,
@@ -727,6 +736,30 @@ function createAvatar(THREE, shared, initialSex = 'male') {
   braBand.visible = false;
   clothingParts.push(braBand); bustParts.push(braBand); body.add(braBand);
 
+  // Interchangeable training tee (appearance only — never changes the body model)
+  const teeShell = new THREE.Mesh(makeProfileGeo(THREE, [
+    [0.150, 1.09], [0.168, 1.18], [0.176, 1.30], [0.190, 1.42], [0.192, 1.49], [0.160, 1.55], [0.086, 1.585],
+  ], 36, 1.26, 0.86), topMat);
+  teeShell.castShadow = true; teeShell.receiveShadow = true;
+  topParts.push(teeShell); body.add(teeShell);
+  const teeHem = new THREE.Mesh(makeProfileGeo(THREE, [
+    [0.147, 1.075], [0.153, 1.115],
+  ], 36, 1.275, 0.875), trimMat);
+  topParts.push(teeHem); body.add(teeHem);
+  both((s) => {
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.070, 0.062, 0.20, 18, 1, true), topMat);
+    sleeve.position.set(s * 0.262, 1.425, 0.026);
+    sleeve.rotation.z = s * -0.14;
+    sleeve.rotation.x = 0.05;
+    sleeve.castShadow = true;
+    topParts.push(sleeve); body.add(sleeve);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.066, 0.008, 8, 20), trimMat);
+    cuff.position.set(s * 0.272, 1.335, 0.030);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.rotation.z = s * -0.14;
+    topParts.push(cuff); body.add(cuff);
+  });
+
   // ---------------------------------------------------------------- Subcutaneous Adipose Fat Shell (composition layer)
   const fatTorso = new THREE.Mesh(makeProfileGeo(THREE, [
     [0.095, 0.91], [0.178, 1.00], [0.180, 1.10], [0.165, 1.19],
@@ -922,6 +955,11 @@ function createAvatar(THREE, shared, initialSex = 'male') {
     ribCore.scale.set(lerp(1, shoulderW, 0.52), 1, baseRibScaleZ);
     pelvisCore.scale.set(hipW, 1, 1 + fatFactor * 0.18);
     surfTorso.scale.set(lerp(waistW, shoulderW, 0.42), 1, 1 + fatFactor * 0.28 + ageFactor * 0.08);
+    // Keep the shirt shell slightly outside the morphed torso so skin never pokes through the fabric.
+    const teeScaleX = lerp(waistW, shoulderW, 0.42) * 1.03;
+    const teeScaleZ = (1 + fatFactor * 0.28 + ageFactor * 0.08) * 1.03;
+    teeShell.scale.set(teeScaleX, 1, teeScaleZ);
+    teeHem.scale.set(teeScaleX, 1, teeScaleZ);
     shorts.scale.set(hipW * 1.02, 1, 1 + fatFactor * 0.22);
     headGroup.scale.set(isF ? 0.94 : (isN ? 0.97 : 1.0), isF ? 0.95 : (isN ? 0.975 : 1.0), isF ? 0.94 : (isN ? 0.97 : 1.0));
 
@@ -965,16 +1003,35 @@ function createAvatar(THREE, shared, initialSex = 'male') {
     skinMat.transparent = skinMat.opacity < 1;
     skinMat.depthWrite = skinMat.opacity >= 0.99;
 
-    // Clothing only on surface/build/age/composition
+    // Outfit kit colours (appearance only; user-selected, never affects morph)
+    const outfitColor = cfg.outfitColor || '#45505E';
+    const outfitAccent = cfg.outfitAccent || '#C7B8FF';
+    const hasTop = cfg.outfitTop !== false;
+    clothMat.color.set(outfitColor);
+    topMat.color.set(outfitColor);
+    trimMat.color.set(outfitAccent);
+
+    // Clothing only on surface/build/age/composition.
+    // The tee replaces the bra band when an outfit includes a top.
     clothingParts.forEach((p) => {
       const isBra = bustParts.includes(p);
-      p.visible = (isSurf || isComp) && (!isBra || currentSex === 'female');
+      if (isBra) {
+        p.visible = (isSurf || isComp) && currentSex === 'female' && !hasTop;
+      } else {
+        p.visible = (isSurf || isComp);
+      }
     });
+    topParts.forEach((p) => { p.visible = (isSurf || isComp) && hasTop; });
     bustParts.forEach((p) => {
       if (p.isMesh && !clothingParts.includes(p)) p.visible = currentSex === 'female' && (isSurf || isComp);
     });
-    clothMat.opacity = isComp ? 0.55 : 1.0;
-    clothMat.transparent = clothMat.opacity < 1;
+    const clothOp = isComp ? 0.55 : 1.0;
+    clothMat.opacity = clothOp;
+    clothMat.transparent = clothOp < 1;
+    topMat.opacity = clothOp;
+    topMat.transparent = clothOp < 1;
+    trimMat.opacity = clothOp;
+    trimMat.transparent = clothOp < 1;
 
     // Adipose fat shell visible on composition layer (or toggled)
     const showFat = isComp || Boolean(cfg.showFatShell);
@@ -1007,7 +1064,14 @@ function createAvatar(THREE, shared, initialSex = 'male') {
       if (isSkel) {
         mat.color.copy(tmpColor); mat.opacity = 0.06; mat.depthWrite = false;
       } else if (isSurf) {
-        mat.color.set('#C9B4A7'); mat.opacity = 0.95; mat.depthWrite = true;
+        // A shirt covers the torso: hide torso muscle geometry so pecs/abs never poke through cloth.
+        const coveredByTop = hasTop
+          && ['pec_major', 'pec_minor', 'serratus_anterior', 'rectus_abdominis', 'obliques', 'transverse_abdominis', 'lats', 'rhomboids'].includes(id);
+        if (coveredByTop) {
+          mat.opacity = 0; mat.depthWrite = false;
+        } else {
+          mat.color.set('#C9B4A7'); mat.opacity = 0.95; mat.depthWrite = true;
+        }
       } else if (isCore) {
         mat.color.copy(isDeepCore ? tmpColor : dimColor);
         mat.opacity = isDeepCore ? 0.96 : 0.12;
@@ -1171,6 +1235,9 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
     heatMode: 'load',
     heatColor: () => '#BE695B',
     region: 'all',
+    outfitColor: '#45505E',
+    outfitAccent: '#C7B8FF',
+    outfitTop: true,
     regionOf: () => null,
     selectedId: null,
     hoverId: null,
@@ -1500,6 +1567,9 @@ export async function mountMiniAvatar3D(host, params = {}) {
       heatColor: params.heatColor || (() => '#C46F5C'),
       tier: params.tier || 'bronze',
       aura: params.aura !== false,
+      outfitColor: params.outfitColor || '#45505E',
+      outfitAccent: params.outfitAccent || '#C7B8FF',
+      outfitTop: params.outfitTop !== false,
     });
     ctrl.setAuto(params.autoRotate !== false);
     if (params.pulseIds?.length) ctrl.triggerPulse(params.pulseIds);
@@ -1514,6 +1584,7 @@ export async function mountMiniAvatar3D(host, params = {}) {
     celebrate() { ctrl?.celebrate?.(); },
     flyTo(side, animate = true) { ctrl?.flyTo?.(side, animate); },
     setAuto(on) { ctrl?.setAuto?.(on); },
+    zoom(factor) { ctrl?.zoom?.(factor); },
     resetView() { ctrl?.resetView?.(); },
     dispose() { disposed = true; ctrl?.dispose(); ctrl = null; },
   };

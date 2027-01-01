@@ -7,6 +7,7 @@ const SIDEBAR_KEY = 'mf_sidebar_collapsed';
 const SIDE_GROUPS = [
   { label: 'Overview', items: [
     { key: 'home', label: 'Home', icon: 'home', href: '#/app/home' },
+    { key: 'twin', label: 'Twin Studio', icon: 'sparkles', href: '#/app/twin' },
     { key: 'analytics', label: 'Analytics', icon: 'chart', href: '#/app/analytics' },
   ] },
   { label: 'Intelligence', items: [
@@ -23,6 +24,7 @@ const SIDE_GROUPS = [
 
 const BOTTOM_ITEMS = [
   { key: 'home', label: 'Home', icon: 'home', href: '#/app/home' },
+  { key: 'twin', label: 'Twin', icon: 'sparkles', href: '#/app/twin' },
   { key: 'nutrition', label: 'Nutrition', icon: 'apple', href: '#/app/nutrition' },
   { key: 'anatomy', label: 'Evolve', icon: 'body', href: '#/app/anatomy' },
   { key: 'workouts', label: 'Workouts', icon: 'dumbbell', href: '#/app/workouts' },

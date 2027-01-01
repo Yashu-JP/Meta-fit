@@ -306,7 +306,7 @@ export async function rerender() { await route(true); }
 // ---------------------------------------------------------------------------
 // Router + shell lifecycle
 // ---------------------------------------------------------------------------
-const PAGE_TITLES = { home: 'Home', nutrition: 'Nutrition', anatomy: '3D Evolution', workouts: 'Workout Planner', activity: 'Activity Tracker', insights: 'AI Insights', analytics: 'Analytics', settings: 'Profile & Settings' };
+const PAGE_TITLES = { home: 'Home', twin: 'Twin Studio', nutrition: 'Nutrition', anatomy: '3D Evolution', workouts: 'Workout Planner', activity: 'Activity Tracker', insights: 'AI Insights', analytics: 'Analytics', settings: 'Profile & Settings' };
 
 export function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -353,6 +353,7 @@ export async function route(force = false) {
       const ctx = { page: parsed.page, query: parsed.query, navigate, rerender, openAi: (q) => openAiDrawer(q) };
       try {
         if (parsed.page === 'home') { const m = await import('./dashboard.js'); state.cleanup = await m.render(page, ctx); }
+        else if (parsed.page === 'twin') { const m = await import('./twin.js'); state.cleanup = await m.render(page, ctx); }
         else if (parsed.page === 'nutrition') { const m = await import('./nutrition.js'); state.cleanup = await m.render(page, ctx); }
         else if (parsed.page === 'anatomy') { const m = await import('./anatomy.js'); state.cleanup = await m.render(page, ctx); }
         else if (parsed.page === 'workouts') { const m = await import('./workout.js'); state.cleanup = await m.render(page, ctx); }

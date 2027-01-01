@@ -53,6 +53,13 @@ class Settings(BaseSettings):
         return path
 
     @property
+    def twin_photo_dir(self) -> Path:
+        """Private storage for consented assessment photos — never mounted publicly."""
+        path = self.data_dir / "twin_photos"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
     def web_dir(self) -> Path:
         return BASE_DIR / "web"
 

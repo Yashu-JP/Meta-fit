@@ -275,6 +275,93 @@ class FatalAPIError(RuntimeError):
     pass
 
 
+POLLINATIONS_URL = "https://image.pollinations.ai/prompt/"
+POLLINATION_SEEDS = {"male": 4242, "female": 1717}
+POLLINATION_IDENTITY = {
+    "male": "one ordinary adult man in his early 30s, short dark brown hair, light-medium skin, natural friendly face",
+    "female": "one ordinary adult woman in her late 20s, dark brown hair tied in a ponytail, light-medium skin, natural friendly face",
+}
+
+
+def build_pollinations_prompt(asset: dict) -> str:
+    """Prompt tuned for Pollinations' sana model (text-only conditioning, no reference sheets)."""
+    sex = asset["sex"]
+    subject = asset["subject"]
+    subject = subject.replace("Transform this character into the ", "Show ").replace("Show this character at", "Show them at")
+    subject = subject.replace("this one character", "one person")
+    if sex == "male":
+        subject = subject.replace("athletic tank top", "loose plain black athletic t-shirt")
+        subject = subject.replace("fitted plain black athletic t-shirt", "fitted plain black athletic t-shirt")
+    else:
+        subject = subject.replace("fitted plain black athletic tank top", "fitted plain black athletic crop top")
+        subject = subject.replace("tank top", "athletic crop top")
+    lower = subject.lower()
+    if any(t in lower for t in ("bronze", "silver", "lean", "soft", "average")):
+        subject += " This person is NOT muscular: no six-pack abs, no bodybuilder muscles; realistic untrained everyday body."
+    if "muscular" in lower and "start-muscular" in asset["id"]:
+        subject += " Clearly athletic and well-trained, fully clothed in a t-shirt and joggers."
+    return (
+        f"Full-body 3D character render of {POLLINATION_IDENTITY[sex]}. {subject} "
+        "Exactly ONE person alone. Front view only, facing directly toward the camera with face, chest and stomach visible. "
+        "Never a back view, never a second person, never two figures, never a split image. "
+        "Pixel-perfect single full-body figure, front view only, centered, standing relaxed facing the camera, "
+        "arms slightly away from the sides, entire body visible from head to toe with margin above the hair and below the shoes. "
+        "Vertical 3:4 portrait composition. Cinematic soft studio lighting, smooth polished PBR 3D character render, "
+        "seamless dark slate-grey studio backdrop, gentle floor reflection, soft contact shadow. "
+        "No text, no captions, no logos, no watermark, no UI, no extra people, no collage, no multiple views, no split screen, no frame."
+    )
+
+
+def generate_pollinations(asset: dict, *, timeout: int, retries: int, seed_offset: int = 0) -> tuple[bytes, str]:
+    import urllib.parse
+
+    prompt = build_pollinations_prompt(asset)
+    seed = POLLINATION_SEEDS[asset["sex"]] + int(seed_offset or 0)
+    url = (
+        f"{POLLINATIONS_URL}{urllib.parse.quote(prompt)}"
+        f"?width={OUT_W}&height={OUT_H + 72}&model=sana&nologo=true&seed={seed}"
+    )
+    last_err = "unknown error"
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Meta-fit-asset-pipeline/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+                mime = (resp.headers.get("Content-Type") or "image/jpeg").split(";")[0]
+            if not raw or len(raw) < 2000:
+                raise FatalAPIError(f"{asset['id']}: pollinations returned an empty/tiny image")
+            return raw, mime
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            if exc.code == 402 or exc.code == 429:
+                wait = 48.0
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                if retry_after and str(retry_after).strip().isdigit():
+                    wait = float(retry_after) + 4.0
+                else:
+                    m = re.search(r"Retry after\s+([\d.]+)s", body)
+                    if m:
+                        wait = float(m.group(1)) + 4.0
+                last_err = f"HTTP {exc.code} free-tier throttle: {body[:160]}"
+                if attempt < retries:
+                    print(f"    pollinations throttle - waiting {wait:.0f}s then retrying...", flush=True)
+                    time.sleep(wait)
+                    continue
+                raise FatalAPIError(f"{asset['id']}: {last_err}") from exc
+            last_err = f"HTTP {exc.code}: {body[:220]}"
+            if exc.code >= 500 and attempt < retries:
+                time.sleep(10 * (attempt + 1))
+                continue
+            raise FatalAPIError(f"{asset['id']}: {last_err}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_err = f"network error: {exc}"
+            if attempt < retries:
+                time.sleep(8 * (attempt + 1))
+                continue
+            raise FatalAPIError(f"{asset['id']}: {last_err}") from exc
+    raise FatalAPIError(f"{asset['id']}: {last_err}")
+
+
 def _post(url: str, payload: dict, key: str, timeout: int) -> dict:
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -324,7 +411,7 @@ def generate(asset: dict, *, key: str, model: str, size: str, aspect: str,
                 last_err = f"HTTP 429 rate limited: {message[:220]}"
                 if attempt < retries:
                     wait = min(delay + 2.0, 95.0)
-                    print(f"    rate limited — waiting {wait:.0f}s then retrying...", flush=True)
+                    print(f"    rate limited - waiting {wait:.0f}s then retrying...", flush=True)
                     time.sleep(wait)
                     continue
                 raise FatalAPIError(last_err) from exc
@@ -366,11 +453,14 @@ def generate(asset: dict, *, key: str, model: str, size: str, aspect: str,
 # Output processing
 # ---------------------------------------------------------------------------
 
-def save_render(raw: bytes, out_path: Path, keep_raw: Path | None = None) -> tuple[int, int]:
+def save_render(raw: bytes, out_path: Path, keep_raw: Path | None = None, crop_bottom: int = 0) -> tuple[int, int]:
     from PIL import Image, ImageOps
 
     im = Image.open(io.BytesIO(raw))
     im = ImageOps.exif_transpose(im)
+    if crop_bottom > 0 and im.height > crop_bottom + 100:
+        # Pollinations stamps a small wordmark in the bottom strip; crop it before framing.
+        im = im.crop((0, 0, im.width, im.height - crop_bottom))
     if keep_raw is not None:
         keep_raw.parent.mkdir(parents=True, exist_ok=True)
         ext = ".png" if im.format == "PNG" else ".jpg"
@@ -468,10 +558,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size", default="2K", help="Requested image size: 1K | 2K | 4K (default 2K)")
     parser.add_argument("--aspect", default="3:4")
     parser.add_argument("--out", default=str(OUT_DIR))
-    parser.add_argument("--sleep", type=float, default=4.0, help="Delay between requests in seconds")
+    parser.add_argument("--sleep", type=float, default=None, help="Delay between requests in seconds (auto: 48s for pollinations, 4s for gemini)")
+    parser.add_argument("--seed-offset", type=int, default=0, help="Offset added to the Pollinations seed to reroll a render")
     parser.add_argument("--retries", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--force", action="store_true", help="Regenerate even if the output file exists")
+    parser.add_argument("--provider", choices=["gemini", "pollinations"], default="gemini",
+                        help="Image generation backend (default gemini / Nano Banana; pollinations is keyless with free-tier pacing)")
     parser.add_argument("--keep-raw", action="store_true", help="Keep the untouched API image in design/generated-raw/")
     parser.add_argument("--dry-run", action="store_true", help="Only write the prompt pack and print the plan")
     parser.add_argument("--export-prompts", metavar="PATH", help="Write the markdown prompt pack to PATH (default design/evolution-asset-prompts.md)")
@@ -500,22 +593,29 @@ def main(argv: list[str] | None = None) -> int:
         print("Nothing to generate.")
         return 0
 
-    key = read_env_key()
-    if not key:
-        print("ERROR: GEMINI_API_KEY is not set (environment or .env).", file=sys.stderr)
-        return 2
+    key = ""
+    if args.provider == "gemini":
+        key = read_env_key()
+        if not key:
+            print("ERROR: GEMINI_API_KEY is not set (environment or .env).", file=sys.stderr)
+            return 2
+    if args.sleep is None:
+        args.sleep = 4.0 if args.provider == "gemini" else 48.0
 
     started = time.time()
     failures: list[tuple[str, str]] = []
     for index, asset in enumerate(todo, 1):
         target = out_dir / f"{asset['id']}.webp"
-        print(f"[{index}/{len(todo)}] {asset['id']} ...", flush=True)
+        print(f"[{index}/{len(todo)}] {asset['id']} ({args.provider}) ...", flush=True)
         t0 = time.time()
         try:
-            raw, mime = generate(asset, key=key, model=args.model, size=args.size, aspect=args.aspect,
-                                 retries=args.retries, timeout=args.timeout)
+            if args.provider == "pollinations":
+                raw, mime = generate_pollinations(asset, timeout=args.timeout, retries=max(args.retries, 4), seed_offset=args.seed_offset)
+            else:
+                raw, mime = generate(asset, key=key, model=args.model, size=args.size, aspect=args.aspect,
+                                     retries=args.retries, timeout=args.timeout)
             raw_path = (ROOT / "design" / "generated-raw" / asset["id"]) if args.keep_raw else None
-            size = save_render(raw, target, raw_path)
+            size = save_render(raw, target, raw_path, crop_bottom=72 if args.provider == "pollinations" else 0)
             kb = target.stat().st_size // 1024
             print(f"    saved {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target} "
                   f"({size[0]}x{size[1]}, {kb} KB, {time.time() - t0:.1f}s, source {mime})", flush=True)

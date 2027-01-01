@@ -45,6 +45,7 @@ def init_db() -> None:
     from app.activity import models as _activity  # noqa: F401
     from app.nutrition import models as _nutrition  # noqa: F401
     from app.profiles import models as _profiles  # noqa: F401
+    from app.twin import models as _twin  # noqa: F401
     from app.users import models as _users  # noqa: F401
     from app.workouts import models as _workouts  # noqa: F401
 

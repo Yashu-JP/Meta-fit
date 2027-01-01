@@ -1,11 +1,11 @@
 /* Meta-fit service worker — network-first for app navigation and API, cache-first for static assets. */
-const VERSION = 'metafit-v1.8.0';
+const VERSION = 'metafit-v2.0.0';
 const STATIC_CACHE = `${VERSION}-static`;
 const CORE_ASSETS = [
   '/', '/index.html', '/manifest.webmanifest',
   '/css/global.css', '/css/layout.css', '/css/components.css', '/css/dashboard.css', '/css/nutrition.css',
-  '/css/anatomy.css', '/css/workout.css', '/css/activity.css', '/css/pages.css',
-  '/js/app.js', '/js/icons.js', '/js/charts.js', '/js/navigation.js', '/js/auth.js', '/js/ui.js',
+  '/css/anatomy.css', '/css/workout.css', '/css/activity.css', '/css/pages.css', '/css/auth.css', '/css/twin.css',
+  '/js/app.js', '/js/icons.js', '/js/charts.js', '/js/navigation.js', '/js/auth.js', '/js/ui.js', '/js/twin.js',
   '/js/dashboard.js', '/js/athletecard.js', '/js/nutrition.js', '/js/workout.js', '/js/activity.js', '/js/steptracker.js', '/js/insights.js',
   '/js/anatomy.js', '/js/anatomy3d.js',
   '/js/analytics.js', '/js/settings.js',

@@ -10,6 +10,7 @@ from app.intelligence.analytics.router import router as analytics_router
 from app.intelligence.fitness_engine.router import router as dashboard_router
 from app.nutrition.router import router as nutrition_router
 from app.profiles.router import router as profile_router
+from app.twin.router import router as twin_router
 from app.users.router import router as settings_router
 from app.workouts.router import router as workouts_router
 
@@ -19,6 +20,7 @@ api_router.include_router(auth_router)
 api_router.include_router(profile_router)
 api_router.include_router(nutrition_router)
 api_router.include_router(anatomy_router)
+api_router.include_router(twin_router)
 api_router.include_router(exercises_router)
 api_router.include_router(workouts_router)
 api_router.include_router(activity_router)
