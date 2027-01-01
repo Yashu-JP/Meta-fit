@@ -1557,10 +1557,35 @@ export function mountAnatomy3D({ THREE, OrbitControls, canvas, onSelect, onHover
   flyToAngle(0, false);
   raf = requestAnimationFrame(frame);
 
+  function snapshot(deg = 0) {
+    // Render one still from a chosen angle for the overview thumbnail rail.
+    const prevPos = camera.position.clone();
+    const prevTarget = controls.target.clone();
+    const prevAuto = autoRotate;
+    autoRotate = false;
+    controls.autoRotate = false;
+    const rad = deg * DEG;
+    const dist = 4.15;
+    camera.position.set(Math.sin(rad) * dist, 1.18, Math.cos(rad) * dist);
+    camera.lookAt(0, 0.96, 0);
+    camera.updateMatrixWorld();
+    renderer.render(scene, camera);
+    let dataUrl = '';
+    try { dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.85); } catch { /* ignore */ }
+    camera.position.copy(prevPos);
+    controls.target.copy(prevTarget);
+    camera.lookAt(prevTarget);
+    autoRotate = prevAuto;
+    controls.autoRotate = autoRotate;
+    renderer.render(scene, camera);
+    return dataUrl;
+  }
+
   return {
     apply,
     resize,
     flyToAngle,
+    snapshot,
     flyTo: (side, animate = true) => flyToAngle(side === 'back' ? 180 : 0, animate),
     zoom,
     resetView,
@@ -1654,6 +1679,8 @@ export async function mountMiniAvatar3D(host, params = {}) {
     setTier(tier) { ctrl?.setTier?.(tier); },
     celebrate() { ctrl?.celebrate?.(); },
     flyTo(side, animate = true) { ctrl?.flyTo?.(side, animate); },
+    flyToAngle(deg, animate = true) { ctrl?.flyToAngle?.(deg, animate); },
+    snapshot(deg = 0) { return ctrl?.snapshot?.(deg) || ''; },
     setAuto(on) { ctrl?.setAuto?.(on); },
     zoom(factor) { ctrl?.zoom?.(factor); },
     resetView() { ctrl?.resetView?.(); },

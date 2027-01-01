@@ -327,17 +327,18 @@ def build_pollinations_prompt(asset: dict) -> str:
     """Compact positive prompt for Pollinations' sana model (text-only conditioning)."""
     key = _pollinations_key(asset)
     physique = POLLINATION_PHYSIQUE[key]
-    rim = {
-        "tiers": {
+    if asset["category"] == "tiers":
+        rim = {
             "bronze": "warm copper",
             "silver": "cool silver",
             "gold": "rich gold",
             "platinum": "icy cyan",
             "diamond": "violet",
-        }[asset["id"].split("-")[1]],
-        "starts": "warm copper",
-        "goals": "violet",
-    }[asset["category"]]
+        }[asset["id"].split("-")[1]]
+    elif asset["category"] == "starts":
+        rim = "warm copper"
+    else:
+        rim = "violet"
     return (
         f"3D character model of {POLLINATION_CHARACTER[asset['sex']]} with {physique}, "
         f"wearing {POLLINATION_WARDROBE}, standing front view full length head to toe, "

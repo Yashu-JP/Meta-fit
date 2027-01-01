@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import shutil
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -847,8 +847,19 @@ def build_overview(db: Session, user: User, today: date | None = None) -> dict:
         "estimate_disclaimer": PHOTO_DISCLAIMER,
     }
 
+    # Active-day streak derived only from the server XP ledger (never client supplied).
+    event_dates = set(
+        db.scalars(select(XpEvent.date).where(XpEvent.user_id == user.id, XpEvent.date <= today)).all()
+    )
+    streak_days = 0
+    cursor = today if today in event_dates else today - timedelta(days=1)
+    while cursor in event_dates:
+        streak_days += 1
+        cursor -= timedelta(days=1)
+
     game_evolution = {
         "xp": prog["xp"],
+        "streak_days": streak_days,
         "rank": prog["rank"],
         "next_rank": prog["next_rank"],
         "ranks": prog["ranks"],

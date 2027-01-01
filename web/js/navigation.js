@@ -5,20 +5,15 @@ import { icon, logoSvg } from './icons.js';
 const SIDEBAR_KEY = 'mf_sidebar_collapsed';
 
 const SIDE_GROUPS = [
-  { label: 'Overview', items: [
+  { label: '', items: [
     { key: 'home', label: 'Home', icon: 'home', href: '#/app/home' },
-    { key: 'twin', label: 'Twin Studio', icon: 'sparkles', href: '#/app/twin' },
-    { key: 'analytics', label: 'Analytics', icon: 'chart', href: '#/app/analytics' },
-  ] },
-  { label: 'Intelligence', items: [
+    { key: 'workouts', label: 'Workouts', icon: 'dumbbell', href: '#/app/workouts' },
     { key: 'nutrition', label: 'Nutrition', icon: 'apple', href: '#/app/nutrition' },
-    { key: 'anatomy', label: '3D Evolution', icon: 'body', href: '#/app/anatomy' },
-    { key: 'workouts', label: 'Workout Planner', icon: 'dumbbell', href: '#/app/workouts' },
-    { key: 'activity', label: 'Activity Tracker', icon: 'route', href: '#/app/activity' },
+    { key: 'analytics', label: 'Progress', icon: 'chart', href: '#/app/analytics' },
+    { key: 'twin', label: '3D Avatar', icon: 'sparkles', href: '#/app/twin' },
+    { key: 'activity', label: 'Activity', icon: 'route', href: '#/app/activity' },
     { key: 'insights', label: 'AI Insights', icon: 'sparkles', href: '#/app/insights' },
-  ] },
-  { label: 'Account', items: [
-    { key: 'settings', label: 'Profile & Settings', icon: 'sliders', href: '#/app/settings' },
+    { key: 'settings', label: 'Settings', icon: 'sliders', href: '#/app/settings' },
   ] },
 ];
 
@@ -54,7 +49,7 @@ function closePanels() {
 
 function shellMarkup(user, pageKey) {
   const collapsed = sidebarCollapsed();
-  const side = SIDE_GROUPS.map((g) => `<div class="side-group"><span class="side-label">${g.label}</span>${g.items.map((it) => `<a class="side-link" href="${it.href}" data-nav="${it.key}" title="${it.label}">${icon(it.icon, 20)}<span class="side-link-text">${it.label}</span></a>`).join('')}</div>`).join('');
+  const side = SIDE_GROUPS.map((g) => `<div class="side-group">${g.label ? `<span class="side-label">${g.label}</span>` : ''}${g.items.map((it) => `<a class="side-link" href="${it.href}" data-nav="${it.key}" title="${it.label}">${icon(it.icon, 20)}<span class="side-link-text">${it.label}</span></a>`).join('')}</div>`).join('');
   const bottom = BOTTOM_ITEMS.map((it) => `<a class="bnav-link" href="${it.href}" data-nav="${it.key}">${icon(it.icon, 20)}<span>${it.label}</span></a>`).join('');
   return `<div class="app-shell ${collapsed ? 'sidebar-collapsed' : ''}" id="app-shell">
     <a class="skip-link" href="#page">Skip to main content</a>
@@ -62,18 +57,16 @@ function shellMarkup(user, pageKey) {
       <div class="sidebar-head">
         <a class="brand" href="#/app/home" aria-label="Meta-fit home">
           <span class="brand-mark">${logoSvg(42)}</span>
-          <span class="brand-text"><strong>Meta-fit</strong><small>360° Fitness Intelligence</small></span>
+          <span class="brand-text"><strong>MetaFitness</strong><small>Train · Progress · Transform</small></span>
         </a>
         <button class="sidebar-collapse" id="sidebar-toggle" type="button" aria-label="${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}">${icon(collapsed ? 'chevronRight' : 'chevronLeft', 16)}</button>
       </div>
       <nav class="side-nav" aria-label="Modules">${side}</nav>
       <div class="sidebar-foot">
-        <div class="side-card">
-          <span class="side-card-icon">${icon('shield', 17)}</span>
-          <div class="side-card-text">
-            <strong>Private by design</strong>
-            <span>Your logs stay on this deployment. Estimates are always labelled.</span>
-          </div>
+        <div class="side-quote" aria-hidden="true">
+          <span class="side-quote-leaf">${icon('leaf', 20)}</span>
+          <p>“Stronger<br><em>Than Yesterday”</em></p>
+          <i></i>
         </div>
         <button class="side-user" id="side-profile" type="button" aria-label="Account menu">
           ${avatarHtml(user, 36)}
