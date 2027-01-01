@@ -429,11 +429,11 @@ function createAvatar(THREE, shared, initialSex = 'male') {
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 
   const skinMat = new THREE.MeshPhysicalMaterial({
-    color: 0xD8CFC7, roughness: 0.62, metalness: 0.04, clearcoat: 0.12, clearcoatRoughness: 0.55,
+    color: 0xD2A181, roughness: 0.58, metalness: 0.04, clearcoat: 0.14, clearcoatRoughness: 0.5,
     map: shared.surfaceGridTex, transparent: true, opacity: 1,
   });
   const mannequinBaseMat = new THREE.MeshPhysicalMaterial({
-    color: 0xC9B4A7, roughness: 0.68, metalness: 0.03, transparent: true, opacity: 1,
+    color: 0xD2A181, roughness: 0.64, metalness: 0.03, transparent: true, opacity: 1,
   });
   const clothMat = new THREE.MeshStandardMaterial({
     color: 0x45505E, roughness: 0.78, metalness: 0.06, transparent: true, opacity: 1,
@@ -457,7 +457,18 @@ function createAvatar(THREE, shared, initialSex = 'male') {
   const boneMat = new THREE.MeshStandardMaterial({
     color: 0xF0E6D2, roughness: 0.62, metalness: 0.06, emissive: 0x564631, emissiveIntensity: 0.08,
   });
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x4E464C, roughness: 0.35, metalness: 0.1 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x3E3430, roughness: 0.32, metalness: 0.08 });
+  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xF3EFE8, roughness: 0.38 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x221B17, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 1 });
+  const browMat = new THREE.MeshStandardMaterial({ color: 0x2B211B, roughness: 0.72 });
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0xB07467, roughness: 0.55 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xF1EFE9, roughness: 0.52, metalness: 0.02 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xD6D1C8, roughness: 0.82 });
+  const cargoLegRefs = [];
+  const skinFootParts = [];
+  let hairRoot = null;
+  let maleHairGroup = null;
+  let femaleHairGroup = null;
 
   const matOf = (id) => {
     if (!muscleMats.has(id)) {
@@ -538,23 +549,83 @@ function createAvatar(THREE, shared, initialSex = 'male') {
   headGroup.add(headMesh);
   surfaceParts.push(headMesh);
 
-  // Subtle nose bridge, ears, brow & eye planes for human silhouette
+  // Nose bridge, ears, eyes, brows and lips tuned to the reference model sheet.
   const nose = new THREE.Mesh(sphereGeo, mannequinBaseMat);
-  nose.position.set(0, -0.012, 0.096); nose.scale.set(0.016, 0.032, 0.022); nose.rotation.x = 0.22;
+  nose.position.set(0, -0.016, 0.09); nose.scale.set(0.013, 0.025, 0.018); nose.rotation.x = 0.2;
   headGroup.add(nose);
   both((s) => {
     const ear = new THREE.Mesh(sphereGeo, mannequinBaseMat);
-    ear.position.set(s * 0.086, 0.008, -0.006); ear.scale.set(0.012, 0.028, 0.018);
+    ear.position.set(s * 0.084, 0.004, -0.008); ear.scale.set(0.011, 0.024, 0.016);
     headGroup.add(ear);
-    const eye = new THREE.Mesh(sphereGeo, eyeMat);
-    eye.position.set(s * 0.032, 0.022, 0.082); eye.scale.set(0.013, 0.007, 0.008);
-    headGroup.add(eye);
+    const sclera = new THREE.Mesh(sphereGeo, eyeWhiteMat);
+    sclera.position.set(s * 0.031, 0.021, 0.081); sclera.scale.set(0.0165, 0.0085, 0.008);
+    headGroup.add(sclera);
+    const iris = new THREE.Mesh(sphereGeo, eyeMat);
+    iris.position.set(s * 0.031, 0.021, 0.0865); iris.scale.set(0.0065, 0.0065, 0.0045);
+    headGroup.add(iris);
+    const brow = new THREE.Mesh(sphereGeo, browMat);
+    brow.position.set(s * 0.033, 0.041, 0.085); brow.scale.set(0.019, 0.0038, 0.0045);
+    brow.rotation.z = s * 0.1;
+    headGroup.add(brow);
     // Facial muscle plates visible in muscle layer
     const cheek = new THREE.Mesh(sphereGeo, matOf('neck'));
     cheek.position.set(s * 0.045, -0.028, 0.068); cheek.scale.set(0.028, 0.022, 0.02);
     cheek.userData.muscleId = 'neck';
     headGroup.add(cheek);
   });
+  const lips = new THREE.Mesh(sphereGeo, lipMat);
+  lips.position.set(0, -0.052, 0.085); lips.scale.set(0.021, 0.0065, 0.010);
+  headGroup.add(lips);
+
+  // Hair: thick dark curls for the male model, dark high ponytail for the female model.
+  hairRoot = new THREE.Group();
+  const addCurl = (parent, x, y, z, sx, sy, sz, rot = {}) => {
+    const c = new THREE.Mesh(sphereGeo, hairMat);
+    c.position.set(x, y, z); c.scale.set(sx, sy, sz);
+    if (rot.x) c.rotation.x = rot.x;
+    if (rot.y) c.rotation.y = rot.y;
+    if (rot.z) c.rotation.z = rot.z;
+    c.castShadow = true;
+    parent.add(c);
+    return c;
+  };
+  maleHairGroup = new THREE.Group();
+  addCurl(maleHairGroup, 0, 0.064, -0.012, 0.098, 0.082, 0.102);          // crown volume
+  addCurl(maleHairGroup, 0, 0.086, -0.036, 0.086, 0.058, 0.078);          // back fullness
+  addCurl(maleHairGroup, 0, 0.068, 0.048, 0.084, 0.048, 0.06);            // front quiff
+  // Curl clusters around the hairline and sides
+  const maleCurls = [
+    [-0.062, 0.086, 0.052, 0.032, 0.03, 0.032], [0.062, 0.086, 0.052, 0.032, 0.03, 0.032],
+    [-0.03, 0.102, 0.04, 0.034, 0.032, 0.032], [0.032, 0.104, 0.04, 0.034, 0.032, 0.032],
+    [0, 0.084, 0.074, 0.036, 0.028, 0.028],
+    [-0.088, 0.038, 0.006, 0.026, 0.05, 0.046], [0.088, 0.038, 0.006, 0.026, 0.05, 0.046],
+    [-0.082, 0.01, -0.036, 0.028, 0.044, 0.04], [0.082, 0.01, -0.036, 0.028, 0.044, 0.04],
+    [-0.05, 0.09, -0.06, 0.036, 0.04, 0.036], [0.05, 0.09, -0.06, 0.036, 0.04, 0.036],
+    [0, 0.062, -0.094, 0.06, 0.05, 0.036],
+    [-0.078, 0.094, -0.006, 0.03, 0.034, 0.036], [0.078, 0.094, -0.006, 0.03, 0.034, 0.036],
+  ];
+  maleCurls.forEach(([x, y, z, sx, sy, sz]) => addCurl(maleHairGroup, x, y, z, sx, sy, sz));
+  hairRoot.add(maleHairGroup);
+
+  femaleHairGroup = new THREE.Group();
+  addCurl(femaleHairGroup, 0, 0.062, -0.014, 0.098, 0.082, 0.102);
+  addCurl(femaleHairGroup, 0, 0.082, -0.04, 0.084, 0.058, 0.076);
+  addCurl(femaleHairGroup, 0, 0.07, 0.046, 0.082, 0.04, 0.05);
+  // Side-swept strands framing the face
+  addCurl(femaleHairGroup, -0.078, 0.03, 0.02, 0.022, 0.06, 0.038);
+  addCurl(femaleHairGroup, 0.078, 0.03, 0.02, 0.022, 0.06, 0.038);
+  // High ponytail: tie + flowing tail down the back
+  const tie = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.009, 8, 16), hairMat);
+  tie.position.set(0, 0.094, -0.086); tie.rotation.x = Math.PI / 2.4;
+  femaleHairGroup.add(tie);
+  addCurl(femaleHairGroup, 0, 0.086, -0.118, 0.03, 0.03, 0.032);
+  addCurl(femaleHairGroup, 0, 0.046, -0.134, 0.034, 0.062, 0.034, { x: 0.22 });
+  addCurl(femaleHairGroup, 0, -0.025, -0.142, 0.03, 0.07, 0.03, { x: 0.1 });
+  addCurl(femaleHairGroup, 0, -0.096, -0.136, 0.022, 0.06, 0.024, { x: -0.16 });
+  hairRoot.add(femaleHairGroup);
+  hairRoot.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  headGroup.add(hairRoot);
+  clothingParts.push(hairRoot);
   body.add(headGroup);
 
   // ---------------------------------------------------------------- Underlay Torso (sculpted mannequin core)

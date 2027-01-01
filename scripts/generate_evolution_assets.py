@@ -284,39 +284,64 @@ class FatalAPIError(RuntimeError):
 
 
 POLLINATIONS_URL = "https://image.pollinations.ai/prompt/"
-POLLINATION_SEEDS = {"male": 4242, "female": 1717}
-POLLINATION_IDENTITY = {
-    "male": "one ordinary adult man in his early 30s, short dark brown hair, light-medium skin, natural friendly face",
-    "female": "one ordinary adult woman in her late 20s, dark brown hair tied in a ponytail, light-medium skin, natural friendly face",
+POLLINATION_SEEDS = {"male": 6006, "female": 1717}
+
+# Prompt recipe distilled from the project skills (higgsfield-generate /
+# higgsfield-soul-id, .opencode/skills): a concise concrete subject, positive
+# phrasing, outfit + hair identity lock from the official model sheets, camera
+# and studio look, under ~120 tokens. Text-to-image keeps drifting if the
+# prompt grows long, so each asset only swaps the physique phrase.
+POLLINATION_CHARACTER = {
+    "male": "a young adult man with thick dark curly hair, olive skin and a strong jawline",
+    "female": "a young adult woman with dark hair in a high ponytail, olive skin and a defined jawline",
+}
+POLLINATION_WARDROBE = "a black sleeveless tank top, black cargo joggers and white sneakers"
+# Physique-only descriptors per asset id, tuned so the model actually changes
+# the body instead of defaulting to a gym-athletic build for every card.
+POLLINATION_PHYSIQUE = {
+    "tier-bronze": "a chubby out-of-shape beginner body with a round belly, narrow shoulders and thin arms",
+    "tier-silver": "a slightly soft early-training body with a small belly, soft arms and gently broader shoulders",
+    "tier-gold": "an athletic body with broad shoulders, defined chest, toned arms and a flat stomach",
+    "tier-platinum": "a lean muscular body with wide shoulders, chiselled chest, six-pack abs and strong arms and legs",
+    "tier-diamond": "a shredded elite bodybuilder body with very broad shoulders, huge chest, razor-sharp six-pack abs and powerful arms and legs",
+    "start-lean": "a skinny slim body with narrow shoulders, thin arms and legs and a slender waist",
+    "start-average": "an ordinary average untrained body with soft shoulders, a small belly and untoned arms",
+    "start-soft": "a chubby heavier body with a round belly, soft chest and fuller face",
+    "start-muscular": "a muscular well-trained body with broad shoulders, full chest, strong arms and legs and an athletic V-taper",
+    "goal-lean_bulk": "a big muscular bulking body with thick broad shoulders, full chest, powerful arms and legs and a solid frame",
+    "goal-cut_muscular": "a lean shredded body with wide shoulders, chiselled chest, sharp six-pack abs and powerful defined arms and legs",
+    "goal-recomp": "a balanced athletic body with broad shoulders, defined chest, visible abs, trim waist and strong toned arms and legs",
+    "goal-stay_fit": "a lean toned fit body with a flat stomach and lightly defined shoulders, arms and legs",
 }
 
 
+def _pollinations_key(asset: dict) -> str:
+    if asset["category"] == "tiers":
+        return f"tier-{asset['id'].split('-')[1]}"
+    if asset["category"] == "starts":
+        return f"start-{asset['id'].split('-')[1]}"
+    return f"goal-{asset['id'].split('-')[1]}"
+
+
 def build_pollinations_prompt(asset: dict) -> str:
-    """Prompt tuned for Pollinations' sana model (text-only conditioning, no reference sheets)."""
-    sex = asset["sex"]
-    subject = asset["subject"]
-    subject = subject.replace("Transform this character into the ", "Show ").replace("Show this character at", "Show them at")
-    subject = subject.replace("this one character", "one person")
-    if sex == "male":
-        subject = subject.replace("athletic tank top", "loose plain black athletic t-shirt")
-        subject = subject.replace("fitted plain black athletic t-shirt", "fitted plain black athletic t-shirt")
-    else:
-        subject = subject.replace("fitted plain black athletic tank top", "fitted plain black athletic crop top")
-        subject = subject.replace("tank top", "athletic crop top")
-    lower = subject.lower()
-    if any(t in lower for t in ("bronze", "silver", "lean", "soft", "average")):
-        subject += " This person is NOT muscular: no six-pack abs, no bodybuilder muscles; realistic untrained everyday body."
-    if "muscular" in lower and "start-muscular" in asset["id"]:
-        subject += " Clearly athletic and well-trained, fully clothed in a t-shirt and joggers."
+    """Compact positive prompt for Pollinations' sana model (text-only conditioning)."""
+    key = _pollinations_key(asset)
+    physique = POLLINATION_PHYSIQUE[key]
+    rim = {
+        "tiers": {
+            "bronze": "warm copper",
+            "silver": "cool silver",
+            "gold": "rich gold",
+            "platinum": "icy cyan",
+            "diamond": "violet",
+        }[asset["id"].split("-")[1]],
+        "starts": "warm copper",
+        "goals": "violet",
+    }[asset["category"]]
     return (
-        f"Full-body 3D character render of {POLLINATION_IDENTITY[sex]}. {subject} "
-        "Exactly ONE person alone. Front view only, facing directly toward the camera with face, chest and stomach visible. "
-        "Never a back view, never a second person, never two figures, never a split image. "
-        "Pixel-perfect single full-body figure, front view only, centered, standing relaxed facing the camera, "
-        "arms slightly away from the sides, entire body visible from head to toe with margin above the hair and below the shoes. "
-        "Vertical 3:4 portrait composition. Cinematic soft studio lighting, smooth polished PBR 3D character render, "
-        "seamless dark slate-grey studio backdrop, gentle floor reflection, soft contact shadow. "
-        "No text, no captions, no logos, no watermark, no UI, no extra people, no collage, no multiple views, no split screen, no frame."
+        f"3D character model of {POLLINATION_CHARACTER[asset['sex']]} with {physique}, "
+        f"wearing {POLLINATION_WARDROBE}, standing front view full length head to toe, "
+        f"plain dark grey studio background, soft {rim} rim light, photorealistic 3D render"
     )
 
 
